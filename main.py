@@ -1,0 +1,604 @@
+"""LCG Jukebox - versi PC (Windows)
+Pemutar musik bertema LCG Jukebox. Format: mp3, wav, flac, ogg.
+Jalankan:  python main.py
+"""
+import json
+import math
+import os
+import random
+import threading
+import time
+import tkinter as tk
+from tkinter import filedialog, messagebox, simpledialog
+
+import numpy as np
+import sounddevice as sd
+import soundfile as sf
+from mutagen import File as MutagenFile
+
+VERSI = "V1.0"
+EXT = (".mp3", ".wav", ".flac", ".ogg")
+CONFIG = os.path.join(os.path.expanduser("~"), ".lcgjukebox_pc.json")
+
+NAVY = "#1a2a6c"
+BG = "#b4bfee"
+PANEL = "#e6ebfb"
+RED = "#d62f2f"
+TEAL = "#7fe5d4"
+GREEN = "#30c040"
+GREY = "#4a5380"
+
+
+# ---------------------------------------------------------------- mesin audio
+class Engine:
+    def __init__(self):
+        self.file = None
+        self.stream = None
+        self.lock = threading.Lock()
+        self.paused = True
+        self.ended = False
+        self.level = 0.0
+        self.gain = 0.5
+        self.sr = 44100
+        self.frames = 0
+
+    def load(self, path, paused=False):
+        self.close()
+        f = sf.SoundFile(path)
+        self.file = f
+        self.sr = f.samplerate
+        self.frames = len(f)
+        self.ended = False
+        self.paused = paused
+        self.stream = sd.OutputStream(
+            samplerate=self.sr,
+            channels=f.channels,
+            dtype="float32",
+            callback=self._callback,
+        )
+        self.stream.start()
+
+    def _callback(self, outdata, frames, time_info, status):
+        if self.paused or self.file is None:
+            outdata.fill(0)
+            self.level = 0.0
+            return
+        with self.lock:
+            data = self.file.read(frames, dtype="float32", always_2d=True)
+        n = len(data)
+        if n:
+            data = data * self.gain
+            np.clip(data, -1.0, 1.0, out=data)
+            outdata[:n] = data
+            self.level = float(np.abs(data).mean())
+        if n < frames:
+            outdata[n:] = 0
+            self.level = 0.0
+            self.ended = True
+            raise sd.CallbackStop
+
+    def position(self):
+        if self.file is None:
+            return 0.0
+        with self.lock:
+            return self.file.tell() / self.sr
+
+    def duration(self):
+        return self.frames / self.sr if self.sr else 0.0
+
+    def seek(self, sec):
+        if self.file is None:
+            return
+        with self.lock:
+            self.file.seek(max(0, min(int(sec * self.sr), self.frames - 1)))
+
+    def close(self):
+        if self.stream is not None:
+            try:
+                self.stream.stop()
+                self.stream.close()
+            except Exception:
+                pass
+            self.stream = None
+        if self.file is not None:
+            try:
+                self.file.close()
+            except Exception:
+                pass
+            self.file = None
+
+
+# ------------------------------------------------------------------ utilitas
+def baca_info(path):
+    judul = os.path.splitext(os.path.basename(path))[0]
+    artis = "Unknown"
+    info = ""
+    try:
+        m = MutagenFile(path, easy=True)
+        if m is not None:
+            if m.tags:
+                t = m.tags.get("title")
+                a = m.tags.get("artist")
+                if t:
+                    judul = t[0]
+                if a:
+                    artis = a[0]
+            br = getattr(m.info, "bitrate", 0)
+            sr = getattr(m.info, "sample_rate", 0)
+            if br and sr:
+                info = "%dkbps/%dKHz" % (br // 1000, sr // 1000)
+            elif sr:
+                info = "%dKHz" % (sr // 1000)
+    except Exception:
+        pass
+    return judul, artis, info
+
+
+def fmt(sec):
+    sec = max(0, int(sec))
+    return "%d:%02d" % (sec // 60, sec % 60)
+
+
+def potong(teks, n):
+    return teks if len(teks) <= n else teks[: n - 1] + "…"
+
+
+def panel(parent, **kw):
+    return tk.Frame(parent, bg=PANEL, highlightbackground=NAVY,
+                    highlightthickness=2, **kw)
+
+
+# ------------------------------------------------------------------ aplikasi
+class App:
+    def __init__(self, root):
+        self.root = root
+        root.title("LCG Jukebox")
+        root.configure(bg=BG)
+        root.geometry("520x860")
+        root.minsize(480, 760)
+
+        self.eng = Engine()
+        self.playlist = []
+        self.idx = -1
+        self.volume = 50
+        self.boost = False
+        self.shuffle = False
+        self.order = []
+        self.opos = 0
+        self.dragging = False
+        self.timer_end = None
+        self.phase = 0.0
+
+        self.muat_config()
+        self.buat_ui()
+        self.refresh_list()
+        self.update_volume()
+        self.tick()
+        root.bind("<space>", lambda e: self.toggle())
+        root.protocol("WM_DELETE_WINDOW", self.keluar)
+
+    # ----------------------------------------------------------------- UI
+    def buat_ui(self):
+        r = self.root
+        head = tk.Frame(r, bg=NAVY)
+        head.pack(fill="x")
+        tk.Label(head, text="LCG Jukebox", bg=NAVY, fg="white",
+                 font=("Segoe UI", 16, "bold")).pack(side="left", expand=True, pady=10)
+        self.btn_timer = tk.Button(head, text="⏱", font=("Segoe UI", 14),
+                                   bg="#dfe8ff", relief="flat",
+                                   command=self.popup_timer)
+        self.btn_timer.place(relx=1.0, x=-10, rely=0.5, anchor="e")
+
+        body = tk.Frame(r, bg=BG)
+        body.pack(fill="both", expand=True, padx=12, pady=8)
+
+        # baris atas: waktu + gelombang
+        atas = tk.Frame(body, bg=BG)
+        atas.pack(fill="x")
+        p = panel(atas)
+        p.pack(side="left", fill="y")
+        self.lbl_time = tk.Label(p, text="-0:00", bg=PANEL, fg=NAVY,
+                                 font=("Segoe UI", 16, "bold"), width=8)
+        self.lbl_time.pack(padx=10, pady=8)
+        self.wave = tk.Canvas(atas, height=50, bg=NAVY, highlightbackground=NAVY,
+                              highlightthickness=2)
+        self.wave.pack(side="left", fill="x", expand=True, padx=(10, 0))
+
+        # baris tengah: gambar, tombol, volume
+        tengah = tk.Frame(body, bg=BG)
+        tengah.pack(fill="x", pady=8)
+        thumb = tk.Canvas(tengah, width=130, height=130, bg="#6b7fc9",
+                          highlightbackground=NAVY, highlightthickness=3)
+        thumb.pack(side="left")
+        thumb.create_text(65, 65, text="♪", fill="white", font=("Segoe UI", 54))
+
+        mid = tk.Frame(tengah, bg=BG)
+        mid.pack(side="left", expand=True)
+        self.lbl_vol = tk.Label(mid, text="50", bg=BG, fg=NAVY,
+                                font=("Segoe UI", 18, "bold"))
+        self.lbl_vol.pack()
+        self.cv_acak, self.id_acak = self.tombol_dot(mid, "ACAK", self.toggle_acak)
+        self.cv_boost, self.id_boost = self.tombol_dot(mid, "BOOST", self.toggle_boost)
+
+        kanan = tk.Frame(tengah, bg=BG)
+        kanan.pack(side="left")
+        self.bars = tk.Canvas(kanan, width=80, height=120, bg=BG, highlightthickness=0)
+        self.bars.pack(side="left")
+        tombol_v = tk.Frame(kanan, bg=BG)
+        tombol_v.pack(side="left", padx=(8, 0))
+        for teks, d in (("🔊", 10), ("🔉", -10)):
+            tk.Button(tombol_v, text=teks, font=("Segoe UI", 15), bg=TEAL,
+                      relief="flat", width=3,
+                      command=lambda d=d: self.ubah_volume(d)).pack(pady=4)
+
+        # info lagu
+        info = panel(body)
+        info.pack(fill="x")
+        self.lbl_bitrate = tk.Label(info, text="", bg=PANEL, fg=NAVY,
+                                    font=("Segoe UI", 9), anchor="e")
+        self.lbl_bitrate.pack(fill="x", padx=10)
+        self.lbl_artis = tk.Label(info, text="Artist: -", bg=PANEL, fg=NAVY,
+                                  font=("Segoe UI", 12), anchor="w")
+        self.lbl_artis.pack(fill="x", padx=10)
+        self.lbl_judul = tk.Label(info, text="Title: -", bg=PANEL, fg=NAVY,
+                                  font=("Segoe UI", 12, "bold"), anchor="w")
+        self.lbl_judul.pack(fill="x", padx=10, pady=(0, 8))
+
+        # slider posisi
+        self.seek = tk.Scale(body, from_=0, to=1000, orient="horizontal",
+                             showvalue=False, bg=BG, troughcolor="#8d97c7",
+                             highlightthickness=0, sliderrelief="flat",
+                             activebackground="#f5c518")
+        self.seek.pack(fill="x", pady=6)
+        self.seek.bind("<ButtonPress-1>", lambda e: setattr(self, "dragging", True))
+        self.seek.bind("<ButtonRelease-1>", self.lepas_seek)
+
+        # berikutnya
+        nxt = panel(body)
+        nxt.pack(fill="x")
+        baris = tk.Frame(nxt, bg=PANEL)
+        baris.pack(fill="x", padx=10, pady=(6, 0))
+        tk.Label(baris, text="Next:", bg=PANEL, fg=NAVY,
+                 font=("Segoe UI", 10, "italic")).pack(side="left")
+        self.lbl_track = tk.Label(baris, text="Track: 0/0", bg=PANEL, fg=NAVY,
+                                  font=("Segoe UI", 10))
+        self.lbl_track.pack(side="right")
+        self.lbl_next = tk.Label(nxt, text="-", bg=PANEL, fg=NAVY,
+                                 font=("Segoe UI", 12, "bold"), anchor="w")
+        self.lbl_next.pack(fill="x", padx=10, pady=(0, 8))
+
+        # daftar lagu
+        self.lbl_daftar = tk.Label(body, text="Daftar Lagu (0)", bg=BG, fg=NAVY,
+                                   font=("Segoe UI", 12, "bold"), anchor="w")
+        self.lbl_daftar.pack(fill="x", pady=(10, 4))
+        kotak = panel(body)
+        kotak.pack(fill="both", expand=True)
+        sb = tk.Scrollbar(kotak)
+        sb.pack(side="right", fill="y")
+        self.listbox = tk.Listbox(kotak, bg=PANEL, fg=NAVY, font=("Segoe UI", 12),
+                                  selectbackground=NAVY, selectforeground="white",
+                                  activestyle="none", borderwidth=0,
+                                  highlightthickness=0, yscrollcommand=sb.set)
+        self.listbox.pack(side="left", fill="both", expand=True)
+        sb.config(command=self.listbox.yview)
+        self.listbox.bind("<Double-Button-1>", self.klik_ganda)
+
+        # bilah bawah
+        bawah = tk.Frame(r, bg=NAVY)
+        bawah.pack(fill="x", side="bottom")
+        mb = tk.Menubutton(bawah, text="Menu", bg=NAVY, fg="white", relief="flat",
+                           activebackground=NAVY, activeforeground="white",
+                           font=("Segoe UI", 18, "bold"))
+        menu = tk.Menu(mb, tearoff=0)
+        menu.add_command(label="Tambah lagu…", command=self.tambah_lagu)
+        menu.add_command(label="Tambah folder…", command=self.tambah_folder)
+        menu.add_command(label="Hapus daftar", command=self.hapus_daftar)
+        menu.add_separator()
+        self.menu_timer = self.buat_menu_timer(menu)
+        menu.add_cascade(label="Timer", menu=self.menu_timer)
+        menu.add_separator()
+        menu.add_command(label="Tentang", command=self.tentang)
+        mb["menu"] = menu
+        mb.pack(side="left", padx=12, pady=8)
+        tk.Button(bawah, text="Exit", bg=NAVY, fg="white", relief="flat",
+                  activebackground=NAVY, activeforeground="white",
+                  font=("Segoe UI", 18, "bold"), command=self.keluar
+                  ).pack(side="right", padx=12)
+        tengah_b = tk.Frame(bawah, bg=NAVY)
+        tengah_b.pack(expand=True)
+        for teks, cmd in (("|◀", self.prev), ("▮▮", self.toggle), ("▶|", self.next)):
+            b = tk.Button(tengah_b, text=teks, bg=NAVY, fg="white", relief="flat",
+                          activebackground=NAVY, activeforeground="white",
+                          font=("Segoe UI", 18, "bold"), command=cmd)
+            b.pack(side="left", padx=10)
+            if teks == "▮▮":
+                self.btn_play = b
+
+    def tombol_dot(self, parent, teks, cmd):
+        f = tk.Frame(parent, bg=BG)
+        f.pack(pady=6)
+        b = tk.Button(f, text=teks, bg=RED, fg="white", font=("Segoe UI", 12, "bold"),
+                      relief="raised", bd=3, width=7, command=cmd)
+        b.pack(side="left")
+        c = tk.Canvas(f, width=24, height=24, bg=BG, highlightthickness=0)
+        c.pack(side="left", padx=8)
+        dot = c.create_oval(3, 3, 21, 21, fill=RED, outline=NAVY, width=2)
+        return c, dot
+
+    def buat_menu_timer(self, parent):
+        m = tk.Menu(parent, tearoff=0)
+        for label, mnt in (("10 menit", 10), ("15 menit", 15), ("30 menit", 30), ("1 jam", 60)):
+            m.add_command(label=label, command=lambda mnt=mnt: self.set_timer(mnt))
+        m.add_command(label="Atur sendiri…", command=self.timer_sendiri)
+        m.add_separator()
+        m.add_command(label="Batalkan timer", command=lambda: self.set_timer(0))
+        return m
+
+    def popup_timer(self):
+        x = self.btn_timer.winfo_rootx()
+        y = self.btn_timer.winfo_rooty() + self.btn_timer.winfo_height()
+        self.menu_timer.tk_popup(x, y)
+
+    # ------------------------------------------------------------- daftar
+    def tambah_lagu(self):
+        files = filedialog.askopenfilenames(
+            title="Pilih lagu",
+            filetypes=[("Audio", "*.mp3 *.wav *.flac *.ogg"), ("Semua", "*.*")])
+        self.tambah(list(files))
+
+    def tambah_folder(self):
+        d = filedialog.askdirectory(title="Pilih folder musik")
+        if not d:
+            return
+        files = []
+        for root_dir, _, names in os.walk(d):
+            for n in names:
+                if n.lower().endswith(EXT):
+                    files.append(os.path.join(root_dir, n))
+        self.tambah(files)
+
+    def tambah(self, files):
+        ada = set(self.playlist)
+        baru = [f for f in files if f not in ada and f.lower().endswith(EXT)]
+        if not baru:
+            return
+        self.playlist.extend(baru)
+        self.playlist.sort(key=lambda p: os.path.basename(p).lower())
+        self.refresh_list()
+        self.simpan_config()
+
+    def hapus_daftar(self):
+        if not messagebox.askyesno("Hapus daftar", "Kosongkan daftar lagu?"):
+            return
+        self.eng.close()
+        self.playlist = []
+        self.idx = -1
+        self.refresh_list()
+        self.tampil_info()
+        self.simpan_config()
+
+    def refresh_list(self):
+        self.listbox.delete(0, "end")
+        for i, p in enumerate(self.playlist, 1):
+            nama = os.path.splitext(os.path.basename(p))[0]
+            self.listbox.insert("end", "%d. %s" % (i, nama))
+        self.lbl_daftar.config(text="Daftar Lagu (%d)" % len(self.playlist))
+        self.buat_urutan()
+        self.tampil_info()
+        if 0 <= self.idx < len(self.playlist):
+            self.listbox.selection_set(self.idx)
+
+    def buat_urutan(self):
+        n = len(self.playlist)
+        self.order = list(range(n))
+        if self.shuffle:
+            random.shuffle(self.order)
+            if self.idx in self.order:
+                self.order.remove(self.idx)
+                self.order.insert(0, self.idx)
+        self.opos = self.order.index(self.idx) if self.idx in self.order else 0
+
+    def klik_ganda(self, _e):
+        sel = self.listbox.curselection()
+        if sel:
+            self.putar(sel[0])
+
+    # ----------------------------------------------------------- pemutaran
+    def putar(self, i, mulai_jeda=False):
+        if not (0 <= i < len(self.playlist)):
+            return
+        try:
+            self.eng.load(self.playlist[i], paused=mulai_jeda)
+        except Exception as ex:
+            messagebox.showerror("Gagal memutar",
+                                 "%s\n\n%s" % (os.path.basename(self.playlist[i]), ex))
+            return
+        self.idx = i
+        if i in self.order:
+            self.opos = self.order.index(i)
+        self.update_gain()
+        self.listbox.selection_clear(0, "end")
+        self.listbox.selection_set(i)
+        self.listbox.see(i)
+        self.tampil_info()
+        self.btn_play.config(text="▶" if mulai_jeda else "▮▮")
+
+    def toggle(self):
+        if self.idx < 0:
+            if self.playlist:
+                self.putar(self.order[0] if self.order else 0)
+            return
+        if self.eng.file is None:
+            self.putar(self.idx)
+            return
+        self.eng.paused = not self.eng.paused
+        self.btn_play.config(text="▶" if self.eng.paused else "▮▮")
+
+    def next(self):
+        if not self.playlist:
+            return
+        self.putar(self.order[(self.opos + 1) % len(self.order)])
+
+    def prev(self):
+        if not self.playlist:
+            return
+        if self.eng.position() > 3:
+            self.eng.seek(0)
+            return
+        self.putar(self.order[(self.opos - 1) % len(self.order)])
+
+    def selesai_lagu(self):
+        # akhir daftar -> berhenti dalam mode PAUSE di lagu pertama
+        if self.opos + 1 >= len(self.order):
+            self.putar(self.order[0], mulai_jeda=True)
+        else:
+            self.putar(self.order[self.opos + 1])
+
+    def lepas_seek(self, _e):
+        if self.eng.file is not None:
+            self.eng.seek(self.seek.get() / 1000.0 * self.eng.duration())
+        self.dragging = False
+
+    # --------------------------------------------------- ACAK / BOOST / VOL
+    def toggle_acak(self):
+        self.shuffle = not self.shuffle
+        self.buat_urutan()
+        self.warna_dot()
+
+    def toggle_boost(self):
+        self.boost = not self.boost
+        self.update_gain()
+        self.warna_dot()
+
+    def warna_dot(self):
+        self.cv_acak.itemconfig(self.id_acak, fill=GREEN if self.shuffle else RED)
+        self.cv_boost.itemconfig(self.id_boost, fill=GREEN if self.boost else RED)
+
+    def ubah_volume(self, d):
+        self.volume = max(0, min(100, self.volume + d))
+        self.update_volume()
+        self.simpan_config()
+
+    def update_gain(self):
+        self.eng.gain = (self.volume / 100.0) * (2.0 if self.boost else 1.0)
+
+    def update_volume(self):
+        self.lbl_vol.config(text=str(self.volume))
+        self.update_gain()
+        self.bars.delete("all")
+        nyala = self.volume // 10
+        for k in range(10):  # k=0 paling bawah
+            lebar = 30 + k * 5
+            y2 = 118 - k * 12
+            y1 = y2 - 9
+            warna = GREEN if k < nyala else GREY
+            self.bars.create_rectangle(80 - lebar, y1, 80, y2, fill=warna, outline="")
+
+    # --------------------------------------------------------------- timer
+    def set_timer(self, menit):
+        self.timer_end = time.time() + menit * 60 if menit > 0 else None
+        if menit <= 0:
+            self.btn_timer.config(text="⏱")
+
+    def timer_sendiri(self):
+        m = simpledialog.askinteger("Timer", "Berhenti setelah berapa menit?",
+                                    minvalue=1, maxvalue=1440, parent=self.root)
+        if m:
+            self.set_timer(m)
+
+    # ---------------------------------------------------------------- tampil
+    def tampil_info(self):
+        n = len(self.playlist)
+        if 0 <= self.idx < n:
+            judul, artis, info = baca_info(self.playlist[self.idx])
+            self.lbl_judul.config(text="Title: " + potong(judul, 38))
+            self.lbl_artis.config(text="Artist: " + potong(artis, 40))
+            self.lbl_bitrate.config(text=info)
+            self.lbl_track.config(text="Track: %d/%d" % (self.idx + 1, n))
+            nxt = self.order[(self.opos + 1) % len(self.order)] if self.order else 0
+            nama = os.path.splitext(os.path.basename(self.playlist[nxt]))[0]
+            self.lbl_next.config(text=potong(nama, 42))
+        else:
+            self.lbl_judul.config(text="Title: -")
+            self.lbl_artis.config(text="Artist: -")
+            self.lbl_bitrate.config(text="")
+            self.lbl_track.config(text="Track: 0/%d" % n)
+            self.lbl_next.config(text="-")
+
+    def gambar_gelombang(self):
+        c = self.wave
+        c.delete("all")
+        w = max(c.winfo_width(), 50)
+        h = max(c.winfo_height(), 20)
+        mid = h / 2
+        aktif = self.eng.file is not None and not self.eng.paused
+        amp = min(1.0, self.eng.level * 6) * (h / 2 - 6) if aktif else 0
+        self.phase += 0.35
+        pts = []
+        for x in range(0, w, 4):
+            y = mid + math.sin(x / 14.0 + self.phase) * (3 + amp) if aktif \
+                else mid + math.sin(x / 14.0) * 3
+            pts += [x, y]
+        if len(pts) >= 4:
+            c.create_line(*pts, fill="white", width=2, smooth=True)
+
+    def tick(self):
+        e = self.eng
+        if e.file is not None:
+            if e.ended:
+                e.ended = False
+                self.selesai_lagu()
+            dur = e.duration()
+            pos = e.position()
+            self.lbl_time.config(text="-" + fmt(dur - pos))
+            if not self.dragging and dur > 0:
+                self.seek.set(int(pos / dur * 1000))
+        else:
+            self.lbl_time.config(text="-0:00")
+        # timer berhenti
+        if self.timer_end is not None:
+            sisa = self.timer_end - time.time()
+            if sisa <= 0:
+                self.timer_end = None
+                if not e.paused:
+                    e.paused = True
+                    self.btn_play.config(text="▶")
+                self.btn_timer.config(text="⏱")
+            else:
+                self.btn_timer.config(text="⏱ " + fmt(sisa))
+        self.gambar_gelombang()
+        self.root.after(60, self.tick)
+
+    # ---------------------------------------------------------------- lain
+    def tentang(self):
+        messagebox.showinfo(
+            "Tentang",
+            "LCG Jukebox PC\n\nhiburan pribadi tidak dijual belikan\n"
+            "by.Anonim 11/2026\n\nVersi saat ini : " + VERSI)
+
+    def muat_config(self):
+        try:
+            with open(CONFIG, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            self.playlist = [p for p in d.get("playlist", []) if os.path.exists(p)]
+            self.volume = int(d.get("volume", 50))
+        except Exception:
+            pass
+
+    def simpan_config(self):
+        try:
+            with open(CONFIG, "w", encoding="utf-8") as f:
+                json.dump({"playlist": self.playlist, "volume": self.volume}, f)
+        except Exception:
+            pass
+
+    def keluar(self):
+        self.simpan_config()
+        self.eng.close()
+        self.root.destroy()
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    App(root)
+    root.mainloop()
