@@ -2,6 +2,8 @@
 Pemutar musik bertema LCG Jukebox. Format: mp3, wav, flac, ogg.
 Jalankan:  python main.py
 """
+import base64
+import io
 import json
 import math
 import sys
@@ -16,6 +18,10 @@ import numpy as np
 import sounddevice as sd
 import soundfile as sf
 from mutagen import File as MutagenFile
+from mutagen.flac import FLAC, Picture
+from mutagen.id3 import ID3
+from mutagen.oggvorbis import OggVorbis
+from PIL import Image, ImageTk
 
 VERSI = "V1.0"
 EXT = (".mp3", ".wav", ".flac", ".ogg")
@@ -135,6 +141,27 @@ def baca_info(path):
     return judul, artis, info
 
 
+def ambil_cover(path):
+    """Ambil gambar sampul yang tertanam di file musik (bytes) atau None."""
+    try:
+        low = path.lower()
+        if low.endswith(".mp3"):
+            tags = ID3(path)
+            for k in tags.keys():
+                if k.startswith("APIC"):
+                    return tags[k].data
+        elif low.endswith(".flac"):
+            pics = FLAC(path).pictures
+            if pics:
+                return pics[0].data
+        elif low.endswith(".ogg"):
+            for b in OggVorbis(path).get("metadata_block_picture", []):
+                return Picture(base64.b64decode(b)).data
+    except Exception:
+        pass
+    return None
+
+
 def fmt(sec):
     sec = max(0, int(sec))
     return "%d:%02d" % (sec // 60, sec % 60)
@@ -224,10 +251,10 @@ class App:
         # baris tengah: gambar, tombol, volume
         tengah = tk.Frame(body, bg=BG)
         tengah.pack(fill="x", pady=3)
-        thumb = tk.Canvas(tengah, width=62, height=62, bg="#6b7fc9",
-                          highlightbackground=NAVY, highlightthickness=2)
-        thumb.pack(side="left")
-        thumb.create_text(31, 31, text="♪", fill="white", font=F(26))
+        self.thumb = tk.Canvas(tengah, width=62, height=62, bg="#6b7fc9",
+                               highlightbackground=NAVY, highlightthickness=2)
+        self.thumb.pack(side="left")
+        self.cover_img = None
 
         mid = tk.Frame(tengah, bg=BG)
         mid.pack(side="left", expand=True)
@@ -541,6 +568,25 @@ class App:
             self.lbl_bitrate.config(text="")
             self.lbl_track.config(text="Track: 0/%d" % n)
             self.lbl_next.config(text="-")
+        self.gambar_cover()
+
+    def gambar_cover(self):
+        c = self.thumb
+        c.delete("all")
+        self.cover_img = None
+        data = None
+        if 0 <= self.idx < len(self.playlist):
+            data = ambil_cover(self.playlist[self.idx])
+        if data:
+            try:
+                im = Image.open(io.BytesIO(data)).convert("RGB")
+                im.thumbnail((58, 58), Image.LANCZOS)
+                self.cover_img = ImageTk.PhotoImage(im)
+                c.create_image(31, 31, image=self.cover_img)
+                return
+            except Exception:
+                pass
+        c.create_text(31, 31, text="♪", fill="white", font=F(26))
 
     def gambar_gelombang(self):
         c = self.wave
