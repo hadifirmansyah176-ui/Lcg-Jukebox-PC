@@ -4,6 +4,7 @@ Jalankan:  python main.py
 """
 import json
 import math
+import sys
 import os
 import random
 import threading
@@ -143,9 +144,18 @@ def potong(teks, n):
     return teks if len(teks) <= n else teks[: n - 1] + "…"
 
 
+def resource(nama):
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, nama)
+
+
+def F(size, style=""):
+    return ("Segoe UI", size, style) if style else ("Segoe UI", size)
+
+
 def panel(parent, **kw):
     return tk.Frame(parent, bg=PANEL, highlightbackground=NAVY,
-                    highlightthickness=2, **kw)
+                    highlightthickness=1, **kw)
 
 
 # ------------------------------------------------------------------ aplikasi
@@ -154,8 +164,15 @@ class App:
         self.root = root
         root.title("LCG Jukebox")
         root.configure(bg=BG)
-        root.geometry("520x860")
-        root.minsize(480, 760)
+        px = root.winfo_fpixels("1c")  # piksel per cm di layar ini
+        lebar, tinggi = int(8 * px), int(12 * px)
+        root.geometry("%dx%d" % (lebar, tinggi))
+        root.minsize(int(7 * px), int(10 * px))
+        try:
+            self.logo = tk.PhotoImage(file=resource("icon.png"))
+            root.iconphoto(True, self.logo)
+        except Exception:
+            pass
 
         self.eng = Engine()
         self.playlist = []
@@ -183,14 +200,14 @@ class App:
         head = tk.Frame(r, bg=NAVY)
         head.pack(fill="x")
         tk.Label(head, text="LCG Jukebox", bg=NAVY, fg="white",
-                 font=("Segoe UI", 16, "bold")).pack(side="left", expand=True, pady=10)
-        self.btn_timer = tk.Button(head, text="⏱", font=("Segoe UI", 14),
-                                   bg="#dfe8ff", relief="flat",
+                 font=F(11, "bold")).pack(side="left", expand=True, pady=4)
+        self.btn_timer = tk.Button(head, text="⏱", font=F(9), bg="#dfe8ff",
+                                   relief="flat", padx=2, pady=0,
                                    command=self.popup_timer)
-        self.btn_timer.place(relx=1.0, x=-10, rely=0.5, anchor="e")
+        self.btn_timer.place(relx=1.0, x=-4, rely=0.5, anchor="e")
 
         body = tk.Frame(r, bg=BG)
-        body.pack(fill="both", expand=True, padx=12, pady=8)
+        body.pack(fill="both", expand=True, padx=5, pady=3)
 
         # baris atas: waktu + gelombang
         atas = tk.Frame(body, bg=BG)
@@ -198,58 +215,57 @@ class App:
         p = panel(atas)
         p.pack(side="left", fill="y")
         self.lbl_time = tk.Label(p, text="-0:00", bg=PANEL, fg=NAVY,
-                                 font=("Segoe UI", 16, "bold"), width=8)
-        self.lbl_time.pack(padx=10, pady=8)
-        self.wave = tk.Canvas(atas, height=50, bg=NAVY, highlightbackground=NAVY,
-                              highlightthickness=2)
-        self.wave.pack(side="left", fill="x", expand=True, padx=(10, 0))
+                                 font=F(11, "bold"), width=6)
+        self.lbl_time.pack(padx=4, pady=2)
+        self.wave = tk.Canvas(atas, height=26, bg=NAVY, highlightbackground=NAVY,
+                              highlightthickness=1)
+        self.wave.pack(side="left", fill="x", expand=True, padx=(5, 0))
 
         # baris tengah: gambar, tombol, volume
         tengah = tk.Frame(body, bg=BG)
-        tengah.pack(fill="x", pady=8)
-        thumb = tk.Canvas(tengah, width=130, height=130, bg="#6b7fc9",
-                          highlightbackground=NAVY, highlightthickness=3)
+        tengah.pack(fill="x", pady=3)
+        thumb = tk.Canvas(tengah, width=62, height=62, bg="#6b7fc9",
+                          highlightbackground=NAVY, highlightthickness=2)
         thumb.pack(side="left")
-        thumb.create_text(65, 65, text="♪", fill="white", font=("Segoe UI", 54))
+        thumb.create_text(31, 31, text="♪", fill="white", font=F(26))
 
         mid = tk.Frame(tengah, bg=BG)
         mid.pack(side="left", expand=True)
-        self.lbl_vol = tk.Label(mid, text="50", bg=BG, fg=NAVY,
-                                font=("Segoe UI", 18, "bold"))
+        self.lbl_vol = tk.Label(mid, text="50", bg=BG, fg=NAVY, font=F(11, "bold"))
         self.lbl_vol.pack()
         self.cv_acak, self.id_acak = self.tombol_dot(mid, "ACAK", self.toggle_acak)
         self.cv_boost, self.id_boost = self.tombol_dot(mid, "BOOST", self.toggle_boost)
 
         kanan = tk.Frame(tengah, bg=BG)
         kanan.pack(side="left")
-        self.bars = tk.Canvas(kanan, width=80, height=120, bg=BG, highlightthickness=0)
+        self.bars = tk.Canvas(kanan, width=44, height=64, bg=BG, highlightthickness=0)
         self.bars.pack(side="left")
         tombol_v = tk.Frame(kanan, bg=BG)
-        tombol_v.pack(side="left", padx=(8, 0))
+        tombol_v.pack(side="left", padx=(3, 0))
         for teks, d in (("🔊", 10), ("🔉", -10)):
-            tk.Button(tombol_v, text=teks, font=("Segoe UI", 15), bg=TEAL,
-                      relief="flat", width=3,
-                      command=lambda d=d: self.ubah_volume(d)).pack(pady=4)
+            tk.Button(tombol_v, text=teks, font=F(9), bg=TEAL, relief="flat",
+                      width=3, pady=0,
+                      command=lambda d=d: self.ubah_volume(d)).pack(pady=2)
 
         # info lagu
         info = panel(body)
         info.pack(fill="x")
         self.lbl_bitrate = tk.Label(info, text="", bg=PANEL, fg=NAVY,
-                                    font=("Segoe UI", 9), anchor="e")
-        self.lbl_bitrate.pack(fill="x", padx=10)
+                                    font=F(7), anchor="e")
+        self.lbl_bitrate.pack(fill="x", padx=5)
         self.lbl_artis = tk.Label(info, text="Artist: -", bg=PANEL, fg=NAVY,
-                                  font=("Segoe UI", 12), anchor="w")
-        self.lbl_artis.pack(fill="x", padx=10)
+                                  font=F(8), anchor="w")
+        self.lbl_artis.pack(fill="x", padx=5)
         self.lbl_judul = tk.Label(info, text="Title: -", bg=PANEL, fg=NAVY,
-                                  font=("Segoe UI", 12, "bold"), anchor="w")
-        self.lbl_judul.pack(fill="x", padx=10, pady=(0, 8))
+                                  font=F(8, "bold"), anchor="w")
+        self.lbl_judul.pack(fill="x", padx=5, pady=(0, 3))
 
         # slider posisi
         self.seek = tk.Scale(body, from_=0, to=1000, orient="horizontal",
                              showvalue=False, bg=BG, troughcolor="#8d97c7",
                              highlightthickness=0, sliderrelief="flat",
-                             activebackground="#f5c518")
-        self.seek.pack(fill="x", pady=6)
+                             width=8, sliderlength=14, activebackground="#f5c518")
+        self.seek.pack(fill="x", pady=2)
         self.seek.bind("<ButtonPress-1>", lambda e: setattr(self, "dragging", True))
         self.seek.bind("<ButtonRelease-1>", self.lepas_seek)
 
@@ -257,38 +273,24 @@ class App:
         nxt = panel(body)
         nxt.pack(fill="x")
         baris = tk.Frame(nxt, bg=PANEL)
-        baris.pack(fill="x", padx=10, pady=(6, 0))
+        baris.pack(fill="x", padx=5, pady=(2, 0))
         tk.Label(baris, text="Next:", bg=PANEL, fg=NAVY,
-                 font=("Segoe UI", 10, "italic")).pack(side="left")
+                 font=F(8, "italic")).pack(side="left")
         self.lbl_track = tk.Label(baris, text="Track: 0/0", bg=PANEL, fg=NAVY,
-                                  font=("Segoe UI", 10))
+                                  font=F(8))
         self.lbl_track.pack(side="right")
         self.lbl_next = tk.Label(nxt, text="-", bg=PANEL, fg=NAVY,
-                                 font=("Segoe UI", 12, "bold"), anchor="w")
-        self.lbl_next.pack(fill="x", padx=10, pady=(0, 8))
+                                 font=F(8, "bold"), anchor="w")
+        self.lbl_next.pack(fill="x", padx=5, pady=(0, 3))
 
-        # daftar lagu
-        self.lbl_daftar = tk.Label(body, text="Daftar Lagu (0)", bg=BG, fg=NAVY,
-                                   font=("Segoe UI", 12, "bold"), anchor="w")
-        self.lbl_daftar.pack(fill="x", pady=(10, 4))
-        kotak = panel(body)
-        kotak.pack(fill="both", expand=True)
-        sb = tk.Scrollbar(kotak)
-        sb.pack(side="right", fill="y")
-        self.listbox = tk.Listbox(kotak, bg=PANEL, fg=NAVY, font=("Segoe UI", 12),
-                                  selectbackground=NAVY, selectforeground="white",
-                                  activestyle="none", borderwidth=0,
-                                  highlightthickness=0, yscrollcommand=sb.set)
-        self.listbox.pack(side="left", fill="both", expand=True)
-        sb.config(command=self.listbox.yview)
-        self.listbox.bind("<Double-Button-1>", self.klik_ganda)
-
-        # bilah bawah
+        # bilah bawah (dipasang dulu agar selalu terlihat)
         bawah = tk.Frame(r, bg=NAVY)
         bawah.pack(fill="x", side="bottom")
+        body.pack_forget()  # pasang ulang setelah bilah bawah agar tidak terpotong
+        body.pack(fill="both", expand=True, padx=5, pady=3)
         mb = tk.Menubutton(bawah, text="Menu", bg=NAVY, fg="white", relief="flat",
                            activebackground=NAVY, activeforeground="white",
-                           font=("Segoe UI", 18, "bold"))
+                           font=F(11, "bold"))
         menu = tk.Menu(mb, tearoff=0)
         menu.add_command(label="Tambah lagu…", command=self.tambah_lagu)
         menu.add_command(label="Tambah folder…", command=self.tambah_folder)
@@ -299,30 +301,45 @@ class App:
         menu.add_separator()
         menu.add_command(label="Tentang", command=self.tentang)
         mb["menu"] = menu
-        mb.pack(side="left", padx=12, pady=8)
+        mb.pack(side="left", padx=4, pady=3)
         tk.Button(bawah, text="Exit", bg=NAVY, fg="white", relief="flat",
                   activebackground=NAVY, activeforeground="white",
-                  font=("Segoe UI", 18, "bold"), command=self.keluar
-                  ).pack(side="right", padx=12)
+                  font=F(11, "bold"), command=self.keluar).pack(side="right", padx=4)
         tengah_b = tk.Frame(bawah, bg=NAVY)
         tengah_b.pack(expand=True)
         for teks, cmd in (("|◀", self.prev), ("▮▮", self.toggle), ("▶|", self.next)):
             b = tk.Button(tengah_b, text=teks, bg=NAVY, fg="white", relief="flat",
                           activebackground=NAVY, activeforeground="white",
-                          font=("Segoe UI", 18, "bold"), command=cmd)
-            b.pack(side="left", padx=10)
+                          font=F(11, "bold"), command=cmd)
+            b.pack(side="left", padx=3)
             if teks == "▮▮":
                 self.btn_play = b
 
+        # daftar lagu (mengisi sisa ruang)
+        self.lbl_daftar = tk.Label(body, text="Daftar Lagu (0)", bg=BG, fg=NAVY,
+                                   font=F(8, "bold"), anchor="w")
+        self.lbl_daftar.pack(fill="x", pady=(3, 1))
+        kotak = panel(body)
+        kotak.pack(fill="both", expand=True)
+        sb = tk.Scrollbar(kotak, width=10)
+        sb.pack(side="right", fill="y")
+        self.listbox = tk.Listbox(kotak, bg=PANEL, fg=NAVY, font=F(8), height=3,
+                                  selectbackground=NAVY, selectforeground="white",
+                                  activestyle="none", borderwidth=0,
+                                  highlightthickness=0, yscrollcommand=sb.set)
+        self.listbox.pack(side="left", fill="both", expand=True)
+        sb.config(command=self.listbox.yview)
+        self.listbox.bind("<Double-Button-1>", self.klik_ganda)
+
     def tombol_dot(self, parent, teks, cmd):
         f = tk.Frame(parent, bg=BG)
-        f.pack(pady=6)
-        b = tk.Button(f, text=teks, bg=RED, fg="white", font=("Segoe UI", 12, "bold"),
-                      relief="raised", bd=3, width=7, command=cmd)
+        f.pack(pady=2)
+        b = tk.Button(f, text=teks, bg=RED, fg="white", font=F(8, "bold"),
+                      relief="raised", bd=2, width=6, pady=0, command=cmd)
         b.pack(side="left")
-        c = tk.Canvas(f, width=24, height=24, bg=BG, highlightthickness=0)
-        c.pack(side="left", padx=8)
-        dot = c.create_oval(3, 3, 21, 21, fill=RED, outline=NAVY, width=2)
+        c = tk.Canvas(f, width=14, height=14, bg=BG, highlightthickness=0)
+        c.pack(side="left", padx=3)
+        dot = c.create_oval(2, 2, 12, 12, fill=RED, outline=NAVY, width=1)
         return c, dot
 
     def buat_menu_timer(self, parent):
@@ -488,11 +505,11 @@ class App:
         self.bars.delete("all")
         nyala = self.volume // 10
         for k in range(10):  # k=0 paling bawah
-            lebar = 30 + k * 5
-            y2 = 118 - k * 12
-            y1 = y2 - 9
+            lebar = 16 + k * 2
+            y2 = 63 - k * 6
+            y1 = y2 - 4
             warna = GREEN if k < nyala else GREY
-            self.bars.create_rectangle(80 - lebar, y1, 80, y2, fill=warna, outline="")
+            self.bars.create_rectangle(44 - lebar, y1, 44, y2, fill=warna, outline="")
 
     # --------------------------------------------------------------- timer
     def set_timer(self, menit):
@@ -532,12 +549,12 @@ class App:
         h = max(c.winfo_height(), 20)
         mid = h / 2
         aktif = self.eng.file is not None and not self.eng.paused
-        amp = min(1.0, self.eng.level * 6) * (h / 2 - 6) if aktif else 0
+        amp = min(1.0, self.eng.level * 6) * (h / 2 - 4) if aktif else 0
         self.phase += 0.35
         pts = []
         for x in range(0, w, 4):
-            y = mid + math.sin(x / 14.0 + self.phase) * (3 + amp) if aktif \
-                else mid + math.sin(x / 14.0) * 3
+            y = mid + math.sin(x / 14.0 + self.phase) * (2 + amp) if aktif \
+                else mid + math.sin(x / 14.0) * 2
             pts += [x, y]
         if len(pts) >= 4:
             c.create_line(*pts, fill="white", width=2, smooth=True)
