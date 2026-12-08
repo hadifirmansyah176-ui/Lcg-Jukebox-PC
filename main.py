@@ -185,6 +185,39 @@ def panel(parent, **kw):
                     highlightthickness=1, **kw)
 
 
+class SeekBar(tk.Canvas):
+    """Slider posisi lagu (nilai 0-1000) dengan gagang berwarna hijau."""
+
+    PAD = 8
+
+    def __init__(self, parent):
+        super().__init__(parent, height=18, bg=BG, highlightthickness=0)
+        self.value = 0
+        self.bind("<Configure>", lambda e: self.gambar())
+        self.bind("<Button-1>", self.geser)
+        self.bind("<B1-Motion>", self.geser)
+
+    def set(self, v):
+        self.value = max(0, min(1000, v))
+        self.gambar()
+
+    def get(self):
+        return self.value
+
+    def geser(self, e):
+        lebar = max(self.winfo_width() - 2 * self.PAD, 1)
+        self.set((e.x - self.PAD) / lebar * 1000)
+
+    def gambar(self):
+        self.delete("all")
+        w, h = self.winfo_width(), self.winfo_height()
+        cy = h // 2
+        self.create_rectangle(self.PAD, cy - 3, w - self.PAD, cy + 3,
+                              fill="#8d97c7", outline="")
+        x = self.PAD + (w - 2 * self.PAD) * self.value / 1000
+        self.create_rectangle(x - 7, cy - 8, x + 7, cy + 8, fill=GREEN, outline="")
+
+
 # ------------------------------------------------------------------ aplikasi
 class App:
     def __init__(self, root):
@@ -288,12 +321,9 @@ class App:
         self.lbl_judul.pack(fill="x", padx=5, pady=(0, 3))
 
         # slider posisi
-        self.seek = tk.Scale(body, from_=0, to=1000, orient="horizontal",
-                             showvalue=False, bg=BG, troughcolor="#8d97c7",
-                             highlightthickness=0, sliderrelief="flat",
-                             width=8, sliderlength=14, activebackground="#f5c518")
+        self.seek = SeekBar(body)
         self.seek.pack(fill="x", pady=2)
-        self.seek.bind("<ButtonPress-1>", lambda e: setattr(self, "dragging", True))
+        self.seek.bind("<ButtonPress-1>", lambda e: setattr(self, "dragging", True), add="+")
         self.seek.bind("<ButtonRelease-1>", self.lepas_seek)
 
         # berikutnya
