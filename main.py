@@ -75,7 +75,10 @@ class Engine:
         n = len(data)
         if n:
             data = data * self.gain
-            np.clip(data, -1.0, 1.0, out=data)
+            if self.gain > 1.0:
+                np.tanh(data, out=data)  # pembatas lembut agar boost tidak pecah kasar
+            else:
+                np.clip(data, -1.0, 1.0, out=data)
             outdata[:n] = data
             self.level = float(np.abs(data).mean())
         if n < frames:
@@ -597,7 +600,7 @@ class App:
         self.simpan_config()
 
     def update_gain(self):
-        self.eng.gain = (self.volume / 100.0) * (2.0 if self.boost else 1.0)
+        self.eng.gain = (self.volume / 100.0) * (4.0 if self.boost else 1.0)
 
     def update_volume(self):
         self.lbl_vol.config(text=str(self.volume))
