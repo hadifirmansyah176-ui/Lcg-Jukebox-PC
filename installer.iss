@@ -20,7 +20,6 @@ WizardSmallImageFile=wizard_kecil.bmp
 WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
-ShowTaskbarButton=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "Buat shortcut di Desktop"; GroupDescription: "Shortcut:"; Flags: checkedonce
