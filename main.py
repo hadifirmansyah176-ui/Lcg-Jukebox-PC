@@ -636,8 +636,9 @@ class App:
     def tentang(self):
         messagebox.showinfo(
             "Tentang",
-            "LCG Jukebox PC\n\nhiburan pribadi tidak dijual belikan\n"
-            "by.Anonim 11/2026\n\nVersi saat ini : " + VERSI)
+            "Aplikasi ini hanya untuk hiburan pribadi tidak dijual belikan.\n\n"
+            "Versi saat ini : " + VERSI + "\n"
+            "by.Anonim 12/2026")
 
     def muat_config(self):
         try:
