@@ -218,6 +218,49 @@ class SeekBar(tk.Canvas):
         self.create_rectangle(x - 7, cy - 8, x + 7, cy + 8, fill=GREEN, outline="")
 
 
+class GreenScroll(tk.Canvas):
+    """Scrollbar vertikal dengan gagang berwarna hijau."""
+
+    def __init__(self, parent):
+        super().__init__(parent, width=12, bg="#c3cbee", highlightthickness=0)
+        self.command = None
+        self.first, self.last = 0.0, 1.0
+        self.offset = 0.0
+        self.bind("<Configure>", lambda e: self.gambar())
+        self.bind("<Button-1>", self.klik)
+        self.bind("<B1-Motion>", self.geser)
+
+    def set(self, first, last):
+        self.first, self.last = float(first), float(last)
+        self.gambar()
+
+    def gambar(self):
+        self.delete("all")
+        if self.last - self.first >= 1.0:
+            return
+        h, w = self.winfo_height(), self.winfo_width()
+        y1 = self.first * h
+        y2 = max(self.last * h, y1 + 20)
+        self.create_rectangle(1, y1, w - 1, y2, fill=GREEN, outline="")
+
+    def klik(self, e):
+        h = max(self.winfo_height(), 1)
+        y1, y2 = self.first * h, self.last * h
+        if y1 <= e.y <= y2:
+            self.offset = e.y - y1
+        else:
+            self.offset = (y2 - y1) / 2
+            self.geser(e)
+
+    def geser(self, e):
+        if self.command is None:
+            return
+        h = max(self.winfo_height(), 1)
+        span = self.last - self.first
+        pos = max(0.0, min(1.0 - span, (e.y - self.offset) / h))
+        self.command("moveto", pos)
+
+
 # ------------------------------------------------------------------ aplikasi
 class App:
     def __init__(self, root):
@@ -378,14 +421,14 @@ class App:
         self.lbl_daftar.pack(fill="x", pady=(3, 1))
         kotak = panel(body)
         kotak.pack(fill="both", expand=True)
-        sb = tk.Scrollbar(kotak, width=10)
+        sb = GreenScroll(kotak)
         sb.pack(side="right", fill="y")
         self.listbox = tk.Listbox(kotak, bg=PANEL, fg=NAVY, font=F(8), height=3,
                                   selectbackground=NAVY, selectforeground="white",
                                   activestyle="none", borderwidth=0,
                                   highlightthickness=0, yscrollcommand=sb.set)
         self.listbox.pack(side="left", fill="both", expand=True)
-        sb.config(command=self.listbox.yview)
+        sb.command = self.listbox.yview
         self.listbox.bind("<Double-Button-1>", self.klik_ganda)
 
     def tombol_dot(self, parent, teks, cmd):
