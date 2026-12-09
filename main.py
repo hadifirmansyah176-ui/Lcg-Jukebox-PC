@@ -410,12 +410,12 @@ class App:
                   font=F(11, "bold"), command=self.keluar).pack(side="right", padx=4)
         tengah_b = tk.Frame(bawah, bg=NAVY)
         tengah_b.pack(expand=True)
-        for teks, cmd in (("|◀", self.prev), ("▮▮", self.toggle), ("▶|", self.next)):
+        for teks, cmd in (("|◀", self.prev), ("▶", self.toggle), ("▶|", self.next)):
             b = tk.Button(tengah_b, text=teks, bg=NAVY, fg="white", relief="flat",
                           activebackground=NAVY, activeforeground="white",
                           font=F(11, "bold"), command=cmd)
             b.pack(side="left", padx=3)
-            if teks == "▮▮":
+            if cmd == self.toggle:
                 self.btn_play = b
 
         # daftar lagu (mengisi sisa ruang)
@@ -493,6 +493,7 @@ class App:
         self.eng.close()
         self.playlist = []
         self.idx = -1
+        self.btn_play.config(text="▶")
         self.refresh_list()
         self.tampil_info()
         self.simpan_config()
@@ -712,9 +713,11 @@ class App:
     def tentang(self):
         messagebox.showinfo(
             "Tentang",
-            "Aplikasi ini hanya untuk hiburan pribadi tidak dijual belikan.\n\n"
+            "LCG Jukebox For PC\n"
+            "Aplikasi ini hanya untuk hiburan Pribadi tidak dijual belikan.\n"
             "Versi saat ini : " + VERSI + "\n"
-            "by.Anonim 12/2026")
+            "By.Anonim 12/2026\n"
+            "Abang R")
 
     def muat_config(self):
         try:
