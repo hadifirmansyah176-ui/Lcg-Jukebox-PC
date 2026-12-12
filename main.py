@@ -397,6 +397,7 @@ class App:
         menu = tk.Menu(mb, tearoff=0)
         menu.add_command(label="Tambah lagu…", command=self.tambah_lagu)
         menu.add_command(label="Tambah folder…", command=self.tambah_folder)
+        menu.add_command(label="Cari semua lagu di perangkat", command=self.cari_semua)
         menu.add_command(label="Hapus daftar", command=self.hapus_daftar)
         menu.add_separator()
         self.menu_timer = self.buat_menu_timer(menu)
@@ -476,6 +477,65 @@ class App:
                 if n.lower().endswith(EXT):
                     files.append(os.path.join(root_dir, n))
         self.tambah(files)
+
+    def cari_semua(self):
+        if not messagebox.askyesno(
+                "Cari semua lagu",
+                "Cari semua file MP3 di seluruh drive komputer ini?\n"
+                "Proses bisa memakan waktu beberapa menit."):
+            return
+        self.scan_hasil = []
+        self.scan_batal = False
+        self.scan_selesai = False
+        self.scan_dir = ""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Mencari lagu…")
+        dlg.configure(bg=BG)
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        dlg.protocol("WM_DELETE_WINDOW", lambda: setattr(self, "scan_batal", True))
+        lbl = tk.Label(dlg, text="Ditemukan: 0 lagu", bg=BG, fg=NAVY, font=F(10, "bold"))
+        lbl.pack(padx=14, pady=(12, 2))
+        lbl2 = tk.Label(dlg, text="", bg=BG, fg=NAVY, font=F(8), width=44, anchor="w")
+        lbl2.pack(padx=14)
+        tk.Button(dlg, text="Batal", bg=RED, fg="white", font=F(9, "bold"),
+                  command=lambda: setattr(self, "scan_batal", True)
+                  ).pack(pady=10)
+        x = self.root.winfo_rootx() + 10
+        y = self.root.winfo_rooty() + 120
+        dlg.geometry("+%d+%d" % (x, y))
+        threading.Thread(target=self._scan_mp3, daemon=True).start()
+        self.cek_scan(dlg, lbl, lbl2)
+
+    def _scan_mp3(self):
+        lewati = {"windows", "program files", "program files (x86)", "programdata",
+                  "appdata", "$recycle.bin", "system volume information"}
+        drives = ["%s:\\" % h for h in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                  if os.path.exists("%s:\\" % h)]
+        try:
+            for d in drives:
+                for folder, dirs, files in os.walk(d):
+                    if self.scan_batal:
+                        return
+                    dirs[:] = [x for x in dirs if x.lower() not in lewati]
+                    self.scan_dir = folder
+                    for n in files:
+                        if n.lower().endswith(".mp3"):
+                            self.scan_hasil.append(os.path.join(folder, n))
+        finally:
+            self.scan_selesai = True
+
+    def cek_scan(self, dlg, lbl, lbl2):
+        lbl.config(text="Ditemukan: %d lagu" % len(self.scan_hasil))
+        lbl2.config(text=potong(self.scan_dir, 48))
+        if self.scan_selesai or self.scan_batal:
+            self.scan_batal = True  # hentikan thread jika masih jalan
+            dlg.destroy()
+            jumlah = len(self.scan_hasil)
+            self.tambah(list(self.scan_hasil))
+            messagebox.showinfo("Selesai", "%d file MP3 ditemukan dan ditambahkan ke daftar." % jumlah)
+            return
+        self.root.after(200, self.cek_scan, dlg, lbl, lbl2)
 
     def tambah(self, files):
         ada = set(self.playlist)
