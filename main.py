@@ -9,6 +9,7 @@ import math
 import sys
 import os
 import random
+import subprocess
 import threading
 import time
 import tkinter as tk
@@ -338,9 +339,9 @@ class App:
         mid = tk.Frame(tengah, bg=BG)
         mid.pack(side="left", expand=True)
         self.lbl_vol = tk.Label(mid, text="50", bg=BG, fg=NAVY, font=F(11, "bold"))
-        self.lbl_vol.pack()
-        self.cv_acak, self.id_acak = self.tombol_dot(mid, "ACAK", self.toggle_acak)
-        self.cv_boost, self.id_boost = self.tombol_dot(mid, "BOOST", self.toggle_boost)
+        self.lbl_vol.grid(row=0, column=0, sticky="ew")
+        self.cv_acak, self.id_acak = self.tombol_dot(mid, "ACAK", self.toggle_acak, 1)
+        self.cv_boost, self.id_boost = self.tombol_dot(mid, "BOOST", self.toggle_boost, 2)
 
         kanan = tk.Frame(tengah, bg=BG)
         kanan.pack(side="left")
@@ -434,15 +435,20 @@ class App:
         self.listbox.pack(side="left", fill="both", expand=True)
         sb.command = self.listbox.yview
         self.listbox.bind("<Double-Button-1>", self.klik_ganda)
+        self.menu_lagu = tk.Menu(self.root, tearoff=0)
+        self.menu_lagu.add_command(label="Hapus lagu permanen (file asli ikut terhapus)",
+                                   command=self.hapus_lagu)
+        self.menu_lagu.add_command(label="Ganti nama judul lagu", command=self.ganti_nama)
+        self.menu_lagu.add_command(label="Cari lokasi lagu", command=self.cari_lokasi)
+        self.menu_idx = -1
+        self.listbox.bind("<Button-3>", self.klik_kanan)
 
-    def tombol_dot(self, parent, teks, cmd):
-        f = tk.Frame(parent, bg=BG)
-        f.pack(pady=2)
-        b = tk.Button(f, text=teks, bg=RED, fg="white", font=F(8, "bold"),
+    def tombol_dot(self, parent, teks, cmd, baris):
+        b = tk.Button(parent, text=teks, bg=RED, fg="white", font=F(8, "bold"),
                       relief="raised", bd=2, width=6, pady=0, command=cmd)
-        b.pack(side="left")
-        c = tk.Canvas(f, width=14, height=14, bg=BG, highlightthickness=0)
-        c.pack(side="left", padx=3)
+        b.grid(row=baris, column=0, pady=2)
+        c = tk.Canvas(parent, width=14, height=14, bg=BG, highlightthickness=0)
+        c.grid(row=baris, column=1, padx=3)
         dot = c.create_oval(2, 2, 12, 12, fill=RED, outline=NAVY, width=1)
         return c, dot
 
@@ -578,6 +584,116 @@ class App:
                 self.order.remove(self.idx)
                 self.order.insert(0, self.idx)
         self.opos = self.order.index(self.idx) if self.idx in self.order else 0
+
+    def klik_kanan(self, e):
+        i = self.listbox.nearest(e.y)
+        box = self.listbox.bbox(i) if i >= 0 else None
+        if i < 0 or i >= len(self.playlist) or not box or e.y > box[1] + box[3]:
+            return
+        self.menu_idx = i
+        self.listbox.selection_clear(0, "end")
+        self.listbox.selection_set(i)
+        try:
+            self.menu_lagu.tk_popup(e.x_root, e.y_root)
+        finally:
+            self.menu_lagu.grab_release()
+            self.pulihkan_pilihan()
+
+    def pulihkan_pilihan(self):
+        self.listbox.selection_clear(0, "end")
+        if 0 <= self.idx < len(self.playlist):
+            self.listbox.selection_set(self.idx)
+
+    def hapus_lagu(self):
+        i = self.menu_idx
+        if not (0 <= i < len(self.playlist)):
+            return
+        path = self.playlist[i]
+        nama = os.path.basename(path)
+        if not messagebox.askyesno(
+                "Hapus permanen",
+                "File ini akan DIHAPUS PERMANEN dari komputer dan tidak bisa "
+                "dikembalikan:\n\n%s\n\nLanjutkan?" % nama, icon="warning"):
+            return
+        if i == self.idx:
+            self.eng.close()
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except Exception as ex:
+            messagebox.showerror("Gagal menghapus", "%s\n\n%s" % (nama, ex))
+            if i == self.idx:
+                self.putar(i, mulai_jeda=True)
+            return
+        del self.playlist[i]
+        if i == self.idx:
+            self.idx = -1
+            self.btn_play.config(text="▶")
+        elif i < self.idx:
+            self.idx -= 1
+        self.refresh_list()
+        self.simpan_config()
+
+    def ganti_nama(self):
+        i = self.menu_idx
+        if not (0 <= i < len(self.playlist)):
+            return
+        lama = self.playlist[i]
+        folder, berkas = os.path.split(lama)
+        stem, ext = os.path.splitext(berkas)
+        baru_stem = simpledialog.askstring("Ganti nama judul", "Judul baru:",
+                                           initialvalue=stem, parent=self.root)
+        if baru_stem is None:
+            return
+        baru_stem = baru_stem.strip().strip(".")
+        for ch in '<>:"/\\|?*':
+            baru_stem = baru_stem.replace(ch, "")
+        if not baru_stem or baru_stem == stem:
+            return
+        baru = os.path.join(folder, baru_stem + ext)
+        if os.path.exists(baru):
+            messagebox.showerror("Gagal", "Sudah ada file dengan nama itu.")
+            return
+        sedang = (i == self.idx and self.eng.file is not None)
+        if sedang:
+            pos, jeda = self.eng.position(), self.eng.paused
+            self.eng.close()
+        try:
+            os.rename(lama, baru)
+            try:  # perbarui juga judul di tag lagu (jika ada)
+                m = MutagenFile(baru, easy=True)
+                if m is not None:
+                    if m.tags is None:
+                        m.add_tags()
+                    m["title"] = [baru_stem]
+                    m.save()
+            except Exception:
+                pass
+            self.playlist[i] = baru
+        except Exception as ex:
+            messagebox.showerror("Gagal mengganti nama", str(ex))
+        if sedang:
+            self.putar(i, mulai_jeda=jeda)
+            self.eng.seek(pos)
+        self.refresh_list()
+        self.simpan_config()
+
+    def cari_lokasi(self):
+        i = self.menu_idx
+        if not (0 <= i < len(self.playlist)):
+            return
+        path = os.path.normpath(self.playlist[i])
+        if not os.path.exists(path):
+            messagebox.showerror("Tidak ditemukan", "File tidak ada lagi:\n" + path)
+            return
+        try:
+            if os.name == "nt":
+                subprocess.Popen('explorer /select,"%s"' % path)
+            else:
+                subprocess.Popen(["xdg-open", os.path.dirname(path)])
+        except Exception as ex:
+            messagebox.showerror("Gagal membuka lokasi", str(ex))
 
     def klik_ganda(self, _e):
         sel = self.listbox.curselection()
