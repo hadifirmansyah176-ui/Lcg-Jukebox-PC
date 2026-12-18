@@ -8,10 +8,12 @@ import json
 import math
 import sys
 import os
+import queue
 import random
 import subprocess
 import threading
 import time
+import traceback
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
 
@@ -38,19 +40,100 @@ GREY = "#4a5380"
 
 
 # ---------------------------------------------------------------- mesin audio
+LOG = os.path.join(os.path.expanduser("~"), ".lcgjukebox_pc.log")
+
+
+def catat():
+    """Catat error ke file log (membantu mencari penyebab masalah)."""
+    try:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + traceback.format_exc() + "\n")
+    except Exception:
+        pass
+
+
 class Engine:
+    """Pemutar audio dengan buffer: lagu dibaca oleh thread terpisah sehingga
+    tidak tersendat saat disk/flashdisk lambat atau jendela sedang sibuk."""
+
+    QMAX = 24     # jumlah blok di buffer (sekitar 2 detik)
+    BLOK = 4096
+
     def __init__(self):
         self.file = None
         self.stream = None
-        self.lock = threading.Lock()
+        self.flock = threading.Lock()
+        self.mix_lock = threading.Lock()
         self.paused = True
         self.ended = False
+        self.eof = False
         self.level = 0.0
         self.gain = 0.5
         self.sr = 44100
         self.frames = 0
+        self.pos = 0
+        self.q = queue.Queue(self.QMAX)
+        self.cur = None
+        self.cur_i = 0
+        self.stop = threading.Event()
+        self.thread = None
+        self.terakhir_pulih = 0.0
 
-    def load(self, path, paused=False):
+    # --- pembaca (thread terpisah)
+    def _baca(self, f, q, stop):
+        while not stop.is_set():
+            try:
+                with self.flock:
+                    data = f.read(self.BLOK, dtype="float32", always_2d=True)
+            except Exception:
+                catat()
+                data = None
+            item = data if (data is not None and len(data) > 0) else None
+            while not stop.is_set():
+                try:
+                    q.put(item, timeout=0.1)
+                    break
+                except queue.Full:
+                    pass
+            if item is None:
+                return
+
+    def _stop_reader(self):
+        self.stop.set()
+        if self.thread is not None:
+            self.thread.join(1.0)
+            self.thread = None
+
+    def _set_posisi(self, target):
+        self._stop_reader()
+        target = int(max(0, min(target, max(self.frames - 1, 0))))
+        with self.flock:
+            self.file.seek(target)
+        stop = threading.Event()
+        q = queue.Queue(self.QMAX)
+        with self.mix_lock:
+            self.q = q
+            self.cur = None
+            self.cur_i = 0
+            self.pos = target
+            self.eof = False
+        self.stop = stop
+        self.thread = threading.Thread(target=self._baca, args=(self.file, q, stop),
+                                       daemon=True)
+        self.thread.start()
+
+    def _buka_stream(self):
+        self.stream = sd.OutputStream(
+            samplerate=self.sr,
+            channels=self.file.channels,
+            dtype="float32",
+            latency="high",
+            callback=self._callback,
+        )
+        self.stream.start()
+
+    # --- kendali
+    def load(self, path, paused=False, start=0):
         self.close()
         f = sf.SoundFile(path)
         self.file = f
@@ -58,41 +141,60 @@ class Engine:
         self.frames = len(f)
         self.ended = False
         self.paused = paused
-        self.stream = sd.OutputStream(
-            samplerate=self.sr,
-            channels=f.channels,
-            dtype="float32",
-            callback=self._callback,
-        )
-        self.stream.start()
+        self._set_posisi(start)
+        t = time.time()  # tunggu buffer terisi sedikit agar awal lagu mulus
+        while self.q.qsize() < 4 and not self.eof and time.time() - t < 0.4:
+            time.sleep(0.01)
+        self._buka_stream()
 
     def _callback(self, outdata, frames, time_info, status):
-        if self.paused or self.file is None:
-            outdata.fill(0)
-            self.level = 0.0
-            return
-        with self.lock:
-            data = self.file.read(frames, dtype="float32", always_2d=True)
-        n = len(data)
-        if n:
-            data = data * self.gain
-            if self.gain > 1.0:
-                np.tanh(data, out=data)  # pembatas lembut agar boost tidak pecah kasar
+        selesai = False
+        try:
+            if self.paused or self.file is None:
+                outdata.fill(0)
+                self.level = 0.0
+                return
+            with self.mix_lock:
+                terisi = 0
+                while terisi < frames:
+                    if self.cur is None or self.cur_i >= len(self.cur):
+                        try:
+                            item = self.q.get_nowait()
+                        except queue.Empty:
+                            break  # buffer kosong sesaat: isi dengan hening
+                        if item is None:
+                            self.eof = True
+                            selesai = True
+                            break
+                        self.cur, self.cur_i = item, 0
+                    ambil = min(frames - terisi, len(self.cur) - self.cur_i)
+                    outdata[terisi:terisi + ambil] = self.cur[self.cur_i:self.cur_i + ambil]
+                    self.cur_i += ambil
+                    terisi += ambil
+                self.pos += terisi
+            if terisi < frames:
+                outdata[terisi:] = 0
+            if terisi:
+                seg = outdata[:terisi]
+                seg *= self.gain
+                if self.gain > 1.0:
+                    np.tanh(seg, out=seg)  # pembatas lembut agar boost tidak pecah kasar
+                else:
+                    np.clip(seg, -1.0, 1.0, out=seg)
+                self.level = float(np.abs(seg).mean())
             else:
-                np.clip(data, -1.0, 1.0, out=data)
-            outdata[:n] = data
-            self.level = float(np.abs(data).mean())
-        if n < frames:
-            outdata[n:] = 0
+                self.level = 0.0
+        except Exception:
+            outdata.fill(0)
+            catat()
+            return
+        if selesai:
             self.level = 0.0
             self.ended = True
             raise sd.CallbackStop
 
     def position(self):
-        if self.file is None:
-            return 0.0
-        with self.lock:
-            return self.file.tell() / self.sr
+        return self.pos / self.sr if self.file is not None else 0.0
 
     def duration(self):
         return self.frames / self.sr if self.sr else 0.0
@@ -100,8 +202,38 @@ class Engine:
     def seek(self, sec):
         if self.file is None:
             return
-        with self.lock:
-            self.file.seek(max(0, min(int(sec * self.sr), self.frames - 1)))
+        self._set_posisi(int(sec * self.sr))
+
+    def pulih(self):
+        """Buka ulang aliran audio bila mati sendiri (misalnya perangkat audio
+        berganti atau komputer baru bangun dari sleep)."""
+        if self.file is None or self.stream is None or self.eof or self.ended:
+            return False
+        try:
+            if self.stream.active:
+                return False
+        except Exception:
+            pass
+        sekarang = time.time()
+        if sekarang - self.terakhir_pulih < 2:
+            return False
+        self.terakhir_pulih = sekarang
+        try:
+            self.stream.close()
+        except Exception:
+            pass
+        try:
+            sd._terminate()
+            sd._initialize()  # muat ulang daftar perangkat audio
+        except Exception:
+            pass
+        try:
+            self._set_posisi(self.pos)
+            self._buka_stream()
+            return True
+        except Exception:
+            catat()
+            return False
 
     def close(self):
         if self.stream is not None:
@@ -111,12 +243,14 @@ class Engine:
             except Exception:
                 pass
             self.stream = None
+        self._stop_reader()
         if self.file is not None:
             try:
                 self.file.close()
             except Exception:
                 pass
             self.file = None
+        self.cur = None
 
 
 # ------------------------------------------------------------------ utilitas
@@ -298,10 +432,15 @@ class App:
         self.refresh_list()
         self.update_volume()
         self.tick()
-        root.bind("<space>", lambda e: self.toggle())
+        root.bind("<space>", self.tombol_spasi)
         root.protocol("WM_DELETE_WINDOW", self.keluar)
 
     # ----------------------------------------------------------------- UI
+    def tombol_spasi(self, e):
+        if isinstance(e.widget, (tk.Button, tk.Menubutton)):
+            return  # tombol yang sedang fokus sudah bereaksi sendiri terhadap spasi
+        self.toggle()
+
     def buat_ui(self):
         r = self.root
         head = tk.Frame(r, bg=NAVY)
@@ -859,8 +998,17 @@ class App:
             c.create_line(*pts, fill="white", width=2, smooth=True)
 
     def tick(self):
+        try:
+            self.tick_isi()
+        except Exception:
+            catat()
+        finally:
+            self.root.after(60, self.tick)
+
+    def tick_isi(self):
         e = self.eng
         if e.file is not None:
+            e.pulih()
             if e.ended:
                 e.ended = False
                 self.selesai_lagu()
@@ -883,7 +1031,6 @@ class App:
             else:
                 self.btn_timer.config(text="⏱ " + fmt(sisa))
         self.gambar_gelombang()
-        self.root.after(60, self.tick)
 
     # ---------------------------------------------------------------- lain
     def tentang(self):
