@@ -39,6 +39,8 @@ SKIN_DIR = os.path.join(os.path.expanduser("~"), "Documents", "Jukebox-PC", "Ski
 LIRIK_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"),
                          "Jukebox-PC", "lyrics")
 MERAH_MENU = "#ff3b3b"
+ART_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"),
+                       "Jukebox-PC", "art")
 
 KUNCI = ("bg", "head", "head_fg", "panel", "text", "border", "btn", "btn_fg", "volbtn",
          "lit", "unlit", "trough", "wave_bg", "wave_fg", "thumb", "sel_bg", "sel_fg",
@@ -558,23 +560,62 @@ def pilih_hasil(hasil, dur):
     return {"kepala": kepala, "plain": plain.strip(), "lrc": lrc.strip()}
 
 
-def cari_lirik_online(judul, artis, nama_file, dur):
-    """Cari lirik di lrclib.net (layanan lirik gratis). Mengembalikan teks atau None."""
+def http_bytes(url, timeout=15, batas=8_000_000):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(batas)
+
+
+def kandidat_judul(judul, artis, nama_file):
+    """Daftar kemungkinan (artis, judul) dari tag lagu dan nama file."""
     kandidat = []
     dari_file = bersihkan_judul(nama_file)
-    a, t = pisah_artis_judul(dari_file)
-    kandidat.append((a, t))
+    kandidat.append(pisah_artis_judul(dari_file))
     judul_bersih = bersihkan_judul(judul)
     if artis and artis.lower() != "unknown":
         kandidat.append((artis, judul_bersih))
-    a2, t2 = pisah_artis_judul(judul_bersih)
-    kandidat.append((a2, t2))
+    kandidat.append(pisah_artis_judul(judul_bersih))
     kandidat.append(("", dari_file))
-    dilihat = set()
+    hasil, dilihat = [], set()
     for a, t in kandidat:
-        if not t or (a, t) in dilihat:
-            continue
-        dilihat.add((a, t))
+        if t and (a, t) not in dilihat:
+            dilihat.add((a, t))
+            hasil.append((a, t))
+    return hasil
+
+
+def mirip(judul, nama):
+    """Cek kasar: apakah nama lagu hasil pencarian cocok dengan judul yang dicari."""
+    kata = [w for w in re.findall(r"\w+", judul.lower()) if len(w) > 2]
+    if not kata:
+        return True
+    cocok = sum(1 for w in kata if w in (nama or "").lower())
+    return cocok >= max(1, len(kata) // 2)
+
+
+def cari_art_online(judul, artis, nama_file):
+    """Cari gambar sampul album (iTunes, lalu Deezer). Mengembalikan bytes gambar atau None."""
+    for a, t in kandidat_judul(judul, artis, nama_file):
+        q = (a + " " + t).strip()
+        data = http_json("https://itunes.apple.com/search?" + urllib.parse.urlencode(
+            {"term": q, "entity": "song", "limit": 5}))
+        for r in data.get("results", []):
+            u = r.get("artworkUrl100")
+            if u and mirip(t, r.get("trackName")):
+                return http_bytes(u.replace("100x100bb", "600x600bb"))
+        data = http_json("https://api.deezer.com/search?" + urllib.parse.urlencode(
+            {"q": q, "limit": 5}))
+        for r in data.get("data", []):
+            alb = r.get("album") or {}
+            u = alb.get("cover_big") or alb.get("cover_medium")
+            if u and mirip(t, r.get("title")):
+                return http_bytes(u)
+    return None
+
+
+def cari_lirik_online(judul, artis, nama_file, dur):
+    """Cari lirik di lrclib.net (layanan lirik gratis). Mengembalikan teks atau None."""
+    for a, t in kandidat_judul(judul, artis, nama_file):
         if a:
             urls = [{"track_name": t, "artist_name": a}, {"q": a + " " + t}]
         else:
@@ -746,6 +787,12 @@ class App:
         self.lirik_key = None
         self.lirik_teks = ""
         self.lirik_ada = False
+        self.mode_art = False
+        self.art_pil = None
+        self.art_tk = None
+        self.art_status = ""
+        self.art_token = 0
+        self.art_q = queue.Queue()
         self.lirik_data = None
         self.lirik_waktu = []
         self.lirik_nomor = []
@@ -782,6 +829,10 @@ class App:
                                    relief="flat", padx=2, pady=0,
                                    command=self.popup_timer)
         self.btn_timer.place(relx=1.0, x=-4, rely=0.5, anchor="e")
+        self.ikon_lirik = tk.Canvas(head, width=26, height=22, bg=PANEL,
+                                    highlightthickness=0, cursor="hand2")
+        self.ikon_lirik.place(x=4, rely=0.5, anchor="w")
+        self.ikon_lirik.bind("<Button-1>", lambda e: self.toggle_lirik())
 
         body = tk.Frame(r, bg=BG)
         body.pack(fill="both", expand=True, padx=5, pady=3)
@@ -934,6 +985,25 @@ class App:
         self.txt_lirik.bind("<MouseWheel>", self.lirik_manual_set, add="+")
         sbl.bind("<Button-1>", self.lirik_manual_set, add="+")
         sbl.bind("<B1-Motion>", self.lirik_manual_set, add="+")
+        # mode album art (menggantikan daftar lagu saat diaktifkan)
+        self.frame_art = tk.Frame(self.area, bg=BG)
+        hdr2 = tk.Frame(self.frame_art, bg=BG)
+        hdr2.pack(fill="x", pady=(3, 1))
+        tk.Label(hdr2, text="Album Art", bg=BG, fg=TEXT, font=F(7, "bold")).pack(side="left")
+        for teks, cmd, warna, fg in (
+                ("Back", self.tutup_art, VOLBTN, kontras(VOLBTN)),
+                ("Hapus", self.hapus_art, BTN, BTN_FG),
+                ("Save As", self.simpan_art, VOLBTN, kontras(VOLBTN)),
+                ("Download", self.unduh_art, VOLBTN, kontras(VOLBTN)),
+                ("Insert Pictures", self.sisip_art, VOLBTN, kontras(VOLBTN))):
+            tk.Button(hdr2, text=teks, font=F(7, "bold"), bg=warna, fg=fg,
+                      activebackground=warna, activeforeground=fg, relief="flat",
+                      padx=3, pady=0, command=cmd).pack(side="right", padx=1)
+        kp = panel(self.frame_art)
+        kp.pack(fill="both", expand=True)
+        self.cv_art = tk.Canvas(kp, bg=PANEL, highlightthickness=0, height=60)
+        self.cv_art.pack(fill="both", expand=True)
+        self.cv_art.bind("<Configure>", lambda e: self.gambar_art())
         self.terapkan_mode_lirik()
 
     def tombol_dot(self, parent, teks, cmd, baris):
@@ -1304,6 +1374,8 @@ class App:
             self.lbl_track.config(text="Track: 0/%d" % n)
             self.lbl_next.config(text="-")
         self.gambar_cover()
+        self.art_status = ""
+        self.tampil_art()
         self.muat_lirik()
 
     def logo_kecil(self):
@@ -1321,7 +1393,7 @@ class App:
         self.cover_img = None
         data = None
         if 0 <= self.idx < len(self.playlist):
-            data = ambil_cover(self.playlist[self.idx])
+            data = self.data_gambar(self.playlist[self.idx])
         if data:
             try:
                 im = Image.open(io.BytesIO(data)).convert("RGB")
@@ -1364,6 +1436,7 @@ class App:
 
     def tick_isi(self):
         self.proses_lirik_q()
+        self.proses_art_q()
         self.sinkron_lirik()
         e = self.eng
         if e.file is not None:
@@ -1408,6 +1481,7 @@ class App:
             ("Hapus daftar", self.hapus_daftar, {"fg": MERAH_MENU}),
             ("-",),
             ("Lirik", self.toggle_lirik, {"cek": self.mode_lirik}),
+            ("Album Art", self.toggle_art, {"cek": self.mode_art}),
             ("Skin", self.items_skin()),
             ("Timer", self.items_timer()),
             ("-",),
@@ -1601,6 +1675,8 @@ class App:
 
     def toggle_lirik(self):
         self.mode_lirik = not self.mode_lirik
+        if self.mode_lirik:
+            self.mode_art = False
         self.terapkan_mode_lirik()
         if self.mode_lirik:
             self.muat_lirik()
@@ -1611,15 +1687,19 @@ class App:
         self.terapkan_mode_lirik()
 
     def terapkan_mode_lirik(self):
-        self.frame_daftar.pack_forget()
-        self.frame_lirik.pack_forget()
+        for f in (self.frame_daftar, self.frame_lirik, self.frame_art):
+            f.pack_forget()
         self.lirik_aktif = -2
         self.lirik_scroll_untuk = -2
         if self.mode_lirik:
             self.frame_lirik.pack(fill="both", expand=True)
             self.tulis_lirik(self.lirik_teks or "Putar atau pilih lagu untuk mencari lirik.")
+        elif self.mode_art:
+            self.frame_art.pack(fill="both", expand=True)
+            self.tampil_art()
         else:
             self.frame_daftar.pack(fill="both", expand=True)
+        self.warna_ikon_lirik()
 
     def tulis_lirik(self, teks):
         t = self.txt_lirik
@@ -1791,6 +1871,200 @@ class App:
             except Exception:
                 pass
         self.set_lirik("Lirik dihapus.\n\nKlik Download untuk mengunduh lagi.")
+
+    # ------------------------------------------------------------- album art
+    def kunci_art(self):
+        if 0 <= self.idx < len(self.playlist):
+            return self.kunci_lagu(self.playlist[self.idx])
+        return None
+
+    def berkas_art(self, key):
+        return os.path.join(ART_DIR, key + ".jpg")
+
+    def data_gambar(self, path):
+        """Gambar sampul lagu: yang diunduh/disisipkan lewat aplikasi lebih dulu,
+        lalu gambar yang tertanam di file lagu."""
+        try:
+            with open(self.berkas_art(self.kunci_lagu(path)), "rb") as f:
+                return f.read()
+        except Exception:
+            pass
+        return ambil_cover(path)
+
+    def simpan_art_cache(self, key, data):
+        try:
+            im = Image.open(io.BytesIO(data)).convert("RGB")
+            im.thumbnail((800, 800), Image.LANCZOS)
+            os.makedirs(ART_DIR, exist_ok=True)
+            im.save(self.berkas_art(key), "JPEG", quality=90)
+            return True
+        except Exception:
+            return False
+
+    def toggle_art(self):
+        self.mode_art = not self.mode_art
+        if self.mode_art:
+            self.mode_lirik = False
+        self.terapkan_mode_lirik()
+        if self.mode_art:
+            self.tampil_art()
+
+    def tutup_art(self):
+        self.mode_art = False
+        self.terapkan_mode_lirik()
+
+    def tampil_art(self):
+        if not self.mode_art:
+            return
+        self.art_pil = None
+        if 0 <= self.idx < len(self.playlist):
+            data = self.data_gambar(self.playlist[self.idx])
+            if data:
+                try:
+                    self.art_pil = Image.open(io.BytesIO(data)).convert("RGB")
+                except Exception:
+                    self.art_pil = None
+        self.gambar_art()
+
+    def gambar_art(self):
+        c = self.cv_art
+        c.delete("all")
+        self.art_tk = None
+        w, h = c.winfo_width(), c.winfo_height()
+        if w < 20 or h < 20:
+            return
+        if self.art_pil is not None:
+            im = self.art_pil.copy()
+            im.thumbnail((w - 8, h - 8), Image.LANCZOS)
+            self.art_tk = ImageTk.PhotoImage(im)
+            c.create_image(w // 2, h // 2, image=self.art_tk)
+        else:
+            if self.art_status:
+                teks = self.art_status
+            elif 0 <= self.idx < len(self.playlist):
+                teks = "Belum ada gambar sampul.\n\nKlik Download atau Insert Pictures."
+            else:
+                teks = "Putar atau pilih lagu dulu."
+            c.create_text(w // 2, h // 2, text=teks, fill=TEXT, font=F(8),
+                          width=w - 20, justify="center")
+
+    def segarkan_gambar(self):
+        self.gambar_cover()
+        self.tampil_art()
+
+    def unduh_art(self):
+        key = self.kunci_art()
+        if key is None:
+            messagebox.showinfo("Album Art", "Putar atau pilih lagu dulu.")
+            return
+        path = self.playlist[self.idx]
+        self.art_token += 1
+        self.art_status = "Mencari gambar sampul…"
+        self.gambar_art()
+        judul, artis, _ = baca_info(path)
+        nama = os.path.splitext(os.path.basename(path))[0]
+        threading.Thread(target=self._cari_art, args=(self.art_token, key, judul, artis, nama),
+                         daemon=True).start()
+
+    def _cari_art(self, token, key, judul, artis, nama):
+        try:
+            data = cari_art_online(judul, artis, nama)
+            self.art_q.put((token, key, data, False))
+        except Exception:
+            self.art_q.put((token, key, None, True))
+
+    def proses_art_q(self):
+        while True:
+            try:
+                token, key, data, gagal = self.art_q.get_nowait()
+            except queue.Empty:
+                return
+            if data and self.simpan_art_cache(key, data):
+                self.art_status = ""
+                self.segarkan_gambar()
+            elif key == self.kunci_art() and token == self.art_token:
+                self.art_status = ("Tidak bisa terhubung ke internet.\n\n"
+                                   "Klik Download untuk mencoba lagi." if gagal else
+                                   "Gambar sampul tidak ditemukan.\n\n"
+                                   "Coba Insert Pictures untuk memilih gambar sendiri.")
+                self.gambar_art()
+
+    def sisip_art(self):
+        key = self.kunci_art()
+        if key is None:
+            messagebox.showinfo("Album Art", "Putar atau pilih lagu dulu.")
+            return
+        f = filedialog.askopenfilename(
+            title="Insert Pictures",
+            filetypes=[("Gambar", "*.jpg *.jpeg *.png *.bmp *.webp"), ("Semua", "*.*")])
+        if not f:
+            return
+        try:
+            with open(f, "rb") as fh:
+                data = fh.read()
+        except Exception as ex:
+            messagebox.showerror("Gagal membuka gambar", str(ex))
+            return
+        if not self.simpan_art_cache(key, data):
+            messagebox.showerror("Gagal", "File itu bukan gambar yang bisa dibaca.")
+            return
+        self.art_status = ""
+        self.segarkan_gambar()
+
+    def simpan_art(self):
+        if self.art_pil is None:
+            messagebox.showinfo("Album Art", "Belum ada gambar untuk disimpan.")
+            return
+        awal = "album_art"
+        if 0 <= self.idx < len(self.playlist):
+            awal = os.path.splitext(os.path.basename(self.playlist[self.idx]))[0]
+        f = filedialog.asksaveasfilename(
+            title="Save As gambar", defaultextension=".png", initialfile=awal + ".png",
+            filetypes=[("PNG", "*.png"), ("JPEG", "*.jpg"), ("Semua", "*.*")])
+        if not f:
+            return
+        try:
+            im = self.art_pil
+            if f.lower().endswith((".jpg", ".jpeg")):
+                im = im.convert("RGB")
+            im.save(f)
+        except Exception as ex:
+            messagebox.showerror("Gagal menyimpan", str(ex))
+
+    def hapus_art(self):
+        key = self.kunci_art()
+        if key is None:
+            return
+        berkas = self.berkas_art(key)
+        if os.path.exists(berkas):
+            if not messagebox.askyesno("Hapus gambar",
+                                       "Hapus gambar sampul yang disimpan aplikasi untuk lagu ini?"):
+                return
+            try:
+                os.remove(berkas)
+            except Exception as ex:
+                messagebox.showerror("Gagal menghapus", str(ex))
+                return
+            self.art_status = ""
+            self.segarkan_gambar()
+        elif ambil_cover(self.playlist[self.idx]):
+            messagebox.showinfo(
+                "Album Art",
+                "Gambar ini tertanam di dalam file lagu, jadi tidak dihapus dari file.\n\n"
+                "Tombol Hapus hanya menghapus gambar yang diunduh atau disisipkan lewat "
+                "aplikasi.")
+
+    def warna_ikon_lirik(self):
+        c = self.ikon_lirik
+        aktif = self.mode_lirik
+        bg = SEL_BG if aktif else PANEL
+        fg = SEL_FG if aktif else TEXT
+        c.config(bg=bg)
+        c.delete("all")
+        c.create_rectangle(6, 4, 20, 18, outline=fg, width=2)
+        c.create_line(9, 8, 17, 8, fill=fg, width=2)
+        c.create_line(9, 11, 17, 11, fill=fg, width=2)
+        c.create_line(9, 14, 14, 14, fill=fg, width=2)
 
     # ---------------------------------------------------------------- lain
     def tentang(self):
