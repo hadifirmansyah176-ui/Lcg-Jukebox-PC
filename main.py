@@ -3,6 +3,7 @@ Pemutar musik bertema LCG Jukebox. Format: mp3, wav, flac, ogg.
 Jalankan:  python main.py
 """
 import base64
+import bisect
 import hashlib
 import re
 import urllib.parse
@@ -279,6 +280,18 @@ class Engine:
     def duration(self):
         return self.frames / self.sr if self.sr else 0.0
 
+    def posisi_dengar(self):
+        """Posisi lagu yang sedang terdengar (dikurangi tunda perangkat audio)."""
+        if self.file is None:
+            return 0.0
+        lat = 0.0
+        try:
+            if self.stream is not None:
+                lat = float(self.stream.latency)
+        except Exception:
+            pass
+        return max(0.0, self.pos / self.sr - lat)
+
     def seek(self, sec):
         if self.file is None:
             return
@@ -514,21 +527,35 @@ def hapus_waktu(lrc):
     return "\n".join(re.sub(r"^\[\d+:\d+(?:\.\d+)?\]\s*", "", b) for b in lrc.splitlines())
 
 
+def parse_lrc(lrc):
+    """Ubah teks LRC menjadi daftar (detik, teks) yang terurut."""
+    hasil = []
+    for baris in lrc.splitlines():
+        cocok = re.findall(r"\[(\d+):(\d+(?:\.\d+)?)\]", baris)
+        if not cocok:
+            continue
+        teks = re.sub(r"\[\d+:\d+(?:\.\d+)?\]", "", baris).strip()
+        for m, s in cocok:
+            hasil.append((int(m) * 60 + float(s), teks))
+    hasil.sort(key=lambda x: x[0])
+    return hasil
+
+
 def pilih_hasil(hasil, dur):
     if not isinstance(hasil, list):
         return None
     bagus = [h for h in hasil if isinstance(h, dict) and not h.get("instrumental")
              and (h.get("plainLyrics") or h.get("syncedLyrics"))]
+    if dur:
+        bagus = [h for h in bagus if abs((h.get("duration") or 0) - dur) <= 45]
+        bagus.sort(key=lambda h: abs((h.get("duration") or 0) - dur))
     if not bagus:
         return None
-    if dur:
-        bagus.sort(key=lambda h: abs((h.get("duration") or 0) - dur))
-        if abs((bagus[0].get("duration") or 0) - dur) > 45:
-            return None
-    h = bagus[0]
-    teks = h.get("plainLyrics") or hapus_waktu(h.get("syncedLyrics") or "")
-    kepala = "%s - %s" % (h.get("artistName", ""), h.get("trackName", ""))
-    return kepala.strip(" -") + "\n\n" + teks.strip()
+    h = next((x for x in bagus if x.get("syncedLyrics")), bagus[0])
+    lrc = h.get("syncedLyrics") or ""
+    plain = h.get("plainLyrics") or hapus_waktu(lrc)
+    kepala = ("%s - %s" % (h.get("artistName", ""), h.get("trackName", ""))).strip(" -")
+    return {"kepala": kepala, "plain": plain.strip(), "lrc": lrc.strip()}
 
 
 def cari_lirik_online(judul, artis, nama_file, dur):
@@ -719,6 +746,12 @@ class App:
         self.lirik_key = None
         self.lirik_teks = ""
         self.lirik_ada = False
+        self.lirik_data = None
+        self.lirik_waktu = []
+        self.lirik_nomor = []
+        self.lirik_aktif = -2
+        self.lirik_scroll_untuk = -2
+        self.lirik_manual = 0.0
         self.lirik_token = 0
         self.lirik_q = queue.Queue()
 
@@ -880,6 +913,7 @@ class App:
         hdr.pack(fill="x", pady=(3, 1))
         tk.Label(hdr, text="Lirik", bg=BG, fg=TEXT, font=F(8, "bold")).pack(side="left")
         for teks, cmd, warna, fg in (
+                ("Back", self.tutup_lirik, VOLBTN, kontras(VOLBTN)),
                 ("Hapus", self.hapus_lirik, BTN, BTN_FG),
                 ("Save As", self.simpan_lirik, VOLBTN, kontras(VOLBTN)),
                 ("Download", self.unduh_lirik, VOLBTN, kontras(VOLBTN))):
@@ -895,6 +929,11 @@ class App:
                                  height=3, yscrollcommand=sbl.set, state="disabled")
         self.txt_lirik.pack(side="left", fill="both", expand=True)
         sbl.command = self.txt_lirik.yview
+        self.txt_lirik.tag_config("aktif", background=SEL_BG, foreground=SEL_FG,
+                                  font=F(8, "bold"))
+        self.txt_lirik.bind("<MouseWheel>", self.lirik_manual_set, add="+")
+        sbl.bind("<Button-1>", self.lirik_manual_set, add="+")
+        sbl.bind("<B1-Motion>", self.lirik_manual_set, add="+")
         self.terapkan_mode_lirik()
 
     def tombol_dot(self, parent, teks, cmd, baris):
@@ -1251,7 +1290,7 @@ class App:
         n = len(self.playlist)
         if 0 <= self.idx < n:
             judul, artis, info = baca_info(self.playlist[self.idx])
-            self.lbl_judul.config(text="Title: " + potong(judul, 38))
+            self.lbl_judul.config(text="Title: %d. %s" % (self.idx + 1, potong(judul, 34)))
             self.lbl_artis.config(text="Artist: " + potong(artis, 40))
             self.lbl_bitrate.config(text=info)
             self.lbl_track.config(text="Track: %d/%d" % (self.idx + 1, n))
@@ -1325,6 +1364,7 @@ class App:
 
     def tick_isi(self):
         self.proses_lirik_q()
+        self.sinkron_lirik()
         e = self.eng
         if e.file is not None:
             e.pulih()
@@ -1557,7 +1597,7 @@ class App:
         return hashlib.md5(stem.encode("utf-8")).hexdigest()[:16]
 
     def berkas_lirik(self, key):
-        return os.path.join(LIRIK_DIR, key + ".txt")
+        return os.path.join(LIRIK_DIR, key + ".json")
 
     def toggle_lirik(self):
         self.mode_lirik = not self.mode_lirik
@@ -1565,9 +1605,16 @@ class App:
         if self.mode_lirik:
             self.muat_lirik()
 
+    def tutup_lirik(self):
+        """Tombol Back: tutup mode lirik dan tampilkan lagi daftar lagu."""
+        self.mode_lirik = False
+        self.terapkan_mode_lirik()
+
     def terapkan_mode_lirik(self):
         self.frame_daftar.pack_forget()
         self.frame_lirik.pack_forget()
+        self.lirik_aktif = -2
+        self.lirik_scroll_untuk = -2
         if self.mode_lirik:
             self.frame_lirik.pack(fill="both", expand=True)
             self.tulis_lirik(self.lirik_teks or "Putar atau pilih lagu untuk mencari lirik.")
@@ -1581,12 +1628,37 @@ class App:
         t.insert("1.0", teks)
         t.config(state="disabled")
         t.yview_moveto(0)
+        self.lirik_aktif = -2
+        self.lirik_scroll_untuk = -2
 
     def set_lirik(self, teks, ada=False):
+        """Tampilkan pesan biasa (mis. 'Mencari lirik…') tanpa sinkronisasi."""
+        self.lirik_data = None
+        self.lirik_waktu, self.lirik_nomor = [], []
         self.lirik_teks = teks
         self.lirik_ada = ada
         if self.mode_lirik:
             self.tulis_lirik(teks)
+
+    def set_data(self, data):
+        """Tampilkan lirik; jika ada versi bertanda waktu, baris aktif akan menyala."""
+        self.lirik_data = data
+        baris, waktu, nomor = [], [], []
+        kepala = data.get("kepala", "")
+        if kepala:
+            baris += [kepala, ""]
+        if data.get("lrc"):
+            for w, teks in parse_lrc(data["lrc"]):
+                baris.append(teks)
+                waktu.append(w)
+                nomor.append(len(baris))  # nomor baris di kotak teks (mulai dari 1)
+        else:
+            baris += (data.get("plain") or "").splitlines()
+        self.lirik_waktu, self.lirik_nomor = waktu, nomor
+        self.lirik_teks = "\n".join(baris)
+        self.lirik_ada = True
+        if self.mode_lirik:
+            self.tulis_lirik(self.lirik_teks)
 
     def muat_lirik(self, paksa=False):
         if not self.mode_lirik:
@@ -1602,10 +1674,10 @@ class App:
                 return
             try:
                 with open(self.berkas_lirik(key), "r", encoding="utf-8") as f:
-                    teks = f.read()
-                if teks.strip():
+                    data = json.load(f)
+                if isinstance(data, dict) and (data.get("plain") or data.get("lrc")):
                     self.lirik_key = key
-                    self.set_lirik(teks, ada=True)
+                    self.set_data(data)
                     return
             except Exception:
                 pass
@@ -1621,33 +1693,66 @@ class App:
 
     def _cari_lirik(self, token, key, judul, artis, nama, dur):
         try:
-            teks = cari_lirik_online(judul, artis, nama, dur)
-            self.lirik_q.put((token, key, teks, False))
+            data = cari_lirik_online(judul, artis, nama, dur)
+            self.lirik_q.put((token, key, data, False))
         except Exception:
             self.lirik_q.put((token, key, None, True))
 
     def proses_lirik_q(self):
         while True:
             try:
-                token, key, teks, gagal = self.lirik_q.get_nowait()
+                token, key, data, gagal = self.lirik_q.get_nowait()
             except queue.Empty:
                 return
             if token != self.lirik_token or key != self.lirik_key:
                 continue
-            if teks:
+            if data:
                 try:
                     os.makedirs(LIRIK_DIR, exist_ok=True)
                     with open(self.berkas_lirik(key), "w", encoding="utf-8") as f:
-                        f.write(teks)
+                        json.dump(data, f, ensure_ascii=False)
                 except Exception:
                     pass
-                self.set_lirik(teks, ada=True)
+                self.set_data(data)
             elif gagal:
                 self.set_lirik("Tidak bisa terhubung ke internet.\n\n"
                                "Klik Download untuk mencoba lagi.")
             else:
                 self.set_lirik("Lirik tidak ditemukan.\n\n"
                                "Klik Download untuk mencoba lagi.")
+
+    def lirik_manual_set(self, _e=None):
+        """Pengguna menggulung sendiri: hentikan gulir otomatis selama beberapa detik."""
+        self.lirik_manual = time.time() + 6
+
+    def sinkron_lirik(self):
+        """Nyalakan baris lirik yang sedang dinyanyikan dan gulir otomatis."""
+        if not (self.mode_lirik and self.lirik_ada and self.eng.file is not None):
+            return
+        t = self.txt_lirik
+        p = self.eng.posisi_dengar()
+        boleh_gulir = time.time() >= self.lirik_manual
+        if self.lirik_waktu:  # lirik bertanda waktu: sorot baris yang sedang dinyanyikan
+            i = bisect.bisect_right(self.lirik_waktu, p) - 1
+            if i != self.lirik_aktif:
+                self.lirik_aktif = i
+                t.tag_remove("aktif", "1.0", "end")
+                if i >= 0:
+                    ln = self.lirik_nomor[i]
+                    t.tag_add("aktif", "%d.0" % ln, "%d.end" % ln)
+            if boleh_gulir and i != self.lirik_scroll_untuk:
+                self.lirik_scroll_untuk = i
+                if i >= 0:
+                    t.yview("%d.0" % max(self.lirik_nomor[i] - 1, 1))
+                else:
+                    t.yview_moveto(0)
+        elif boleh_gulir:  # tanpa waktu: gulir perlahan mengikuti jalannya lagu
+            dur = self.eng.duration()
+            first, last = t.yview()
+            lihat = last - first
+            if dur > 0 and lihat < 1.0:
+                frac = min(max((p - 0.06 * dur) / (0.88 * dur), 0.0), 1.0)
+                t.yview_moveto(frac * (1.0 - lihat))
 
     def unduh_lirik(self):
         self.muat_lirik(paksa=True)
@@ -1661,12 +1766,17 @@ class App:
             awal = os.path.splitext(os.path.basename(self.playlist[self.idx]))[0]
         f = filedialog.asksaveasfilename(
             title="Save As lirik", defaultextension=".txt", initialfile=awal + ".txt",
-            filetypes=[("Teks", "*.txt"), ("Semua", "*.*")])
+            filetypes=[("Teks", "*.txt"), ("LRC (bertanda waktu)", "*.lrc"),
+                       ("Semua", "*.*")])
         if not f:
             return
+        isi = self.lirik_teks
+        data = self.lirik_data or {}
+        if f.lower().endswith(".lrc") and data.get("lrc"):
+            isi = data["lrc"]
         try:
             with open(f, "w", encoding="utf-8") as fh:
-                fh.write(self.lirik_teks)
+                fh.write(isi)
         except Exception as ex:
             messagebox.showerror("Gagal menyimpan", str(ex))
 
