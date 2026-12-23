@@ -27,7 +27,7 @@ import sounddevice as sd
 import soundfile as sf
 from mutagen import File as MutagenFile
 from mutagen.flac import FLAC, Picture
-from mutagen.id3 import ID3
+from mutagen.id3 import APIC, ID3, ID3NoHeaderError
 from mutagen.oggvorbis import OggVorbis
 from PIL import Image, ImageTk
 
@@ -35,7 +35,15 @@ VERSI = "V1.0"
 EXT = (".mp3", ".wav", ".flac", ".ogg")
 CONFIG = os.path.join(os.path.expanduser("~"), ".lcgjukebox_pc.json")
 
-SKIN_DIR = os.path.join(os.path.expanduser("~"), "Documents", "Jukebox-PC", "Skin")
+def folder_aplikasi():
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+SKIN_DIR = os.path.join(folder_aplikasi(), "Skin")  # C:\Program Files (x86)\Jukebox-PC\Skin
+SKIN_CADANGAN = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"),
+                             "Jukebox-PC", "Skin")
 LIRIK_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"),
                          "Jukebox-PC", "lyrics")
 MERAH_MENU = "#ff3b3b"
@@ -395,6 +403,34 @@ def ambil_cover(path):
     return None
 
 
+def tanam_gambar(path, data):
+    """Tanamkan gambar sampul (JPEG, bytes) ke dalam file lagu aslinya."""
+    low = path.lower()
+    if low.endswith(".mp3"):
+        try:
+            tags = ID3(path)
+        except ID3NoHeaderError:
+            tags = ID3()
+        tags.delall("APIC")
+        tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=data))
+        tags.save(path)
+    elif low.endswith(".flac"):
+        f = FLAC(path)
+        pic = Picture()
+        pic.type, pic.mime, pic.data = 3, "image/jpeg", data
+        f.clear_pictures()
+        f.add_picture(pic)
+        f.save()
+    elif low.endswith(".ogg"):
+        f = OggVorbis(path)
+        pic = Picture()
+        pic.type, pic.mime, pic.data = 3, "image/jpeg", data
+        f["metadata_block_picture"] = [base64.b64encode(pic.write()).decode("ascii")]
+        f.save()
+    else:
+        raise ValueError("Format file ini tidak mendukung gambar sampul")
+
+
 def fmt(sec):
     sec = max(0, int(sec))
     return "%d:%02d" % (sec // 60, sec % 60)
@@ -629,15 +665,20 @@ def cari_lirik_online(judul, artis, nama_file, dur):
 
 
 class PopMenu(tk.Toplevel):
-    """Menu popup buatan sendiri: bisa dibuka ke atas (rata dengan batas kotak
-    musik), mengikuti warna skin, dan punya sub-halaman dengan tombol Kembali."""
+    """Menu popup buatan sendiri: bisa terbuka ke atas (rata dengan batas kotak
+    musik), mengikuti warna skin, dan sub-menu (tanda ▸) terbuka otomatis ke
+    samping saat kursor mouse diarahkan ke sana."""
 
-    def __init__(self, app, items, x, y, bawah=True, kanan=False):
-        super().__init__(app.root)
+    def __init__(self, app, items, x, y, bawah=True, kanan=False, induk=None, kiri_x=None):
+        super().__init__(induk if induk is not None else app.root)
         self.app = app
         self.items = items
-        self.stack = []
-        self.x, self.y, self.bawah, self.kanan = x, y, bawah, kanan
+        self.induk = induk
+        self.x, self.y, self.bawah, self.kanan, self.kiri_x = x, y, bawah, kanan, kiri_x
+        self.anak = None
+        self.anak_sumber = None
+        self.anak_warnai = None
+        self.jadwal = None
         self.overrideredirect(True)
         self.configure(bg=BORDER)
         try:
@@ -646,21 +687,37 @@ class PopMenu(tk.Toplevel):
             pass
         self.isi_frame = tk.Frame(self, bg=PANEL)
         self.isi_frame.pack(padx=1, pady=1)
-        self.bind("<Escape>", lambda e: self.tutup())
-        self.bind("<Button-1>", self.klik_luar)
+        self.bind("<Escape>", lambda e: self.akar().tutup())
+        self.bind("<Enter>", self.batal_induk)
+        if induk is None:
+            self.bind("<Button-1>", self.klik_luar)
         self.render()
         self.letak()
         self.update()
-        try:
-            self.grab_set()
-            self.focus_force()
-        except tk.TclError:
-            pass
+        if induk is None:
+            try:
+                self.grab_set()
+                self.focus_force()
+            except tk.TclError:
+                pass
+
+    def akar(self):
+        return self if self.induk is None else self.induk.akar()
+
+    def batal_induk(self, _e=None):
+        if self.induk is not None:
+            self.induk.batal_jadwal()
+
+    def batal_jadwal(self):
+        if self.jadwal is not None:
+            try:
+                self.after_cancel(self.jadwal)
+            except Exception:
+                pass
+            self.jadwal = None
 
     def render(self):
-        for w in self.isi_frame.winfo_children():
-            w.destroy()
-        tk.Frame(self.isi_frame, bg=PANEL, width=200, height=1).pack()
+        tk.Frame(self.isi_frame, bg=PANEL, width=190, height=1).pack()
         for it in self.items:
             if it[0] == "-":
                 tk.Frame(self.isi_frame, bg=BORDER, height=1).pack(fill="x", padx=4, pady=3)
@@ -681,45 +738,72 @@ class PopMenu(tk.Toplevel):
         kiri.pack(side="left", fill="x", expand=True)
         widgets = [row, kiri]
         panah = None
-        if isinstance(aksi, list):
+        cascade = isinstance(aksi, list)
+        if cascade:
             panah = tk.Label(row, text="▸", bg=PANEL, fg=warna, font=F(9), padx=8)
             panah.pack(side="right")
             widgets.append(panah)
 
-        def masuk(_e):
+        def warnai(nyala):
             for w in widgets:
-                w.config(bg=SEL_BG)
-            kiri.config(fg=opsi.get("fg", SEL_FG))
+                w.config(bg=SEL_BG if nyala else PANEL)
+            fg = opsi.get("fg", SEL_FG) if nyala else warna
+            kiri.config(fg=fg)
             if panah is not None:
-                panah.config(fg=opsi.get("fg", SEL_FG))
+                panah.config(fg=fg)
+
+        def masuk(_e):
+            self.batal_jadwal()
+            warnai(True)
+            if cascade:
+                if self.anak is None or self.anak_sumber is not it:
+                    self.jadwal = self.after(140, lambda: self.buka_anak(it, row, warnai))
+            elif self.anak is not None:
+                self.jadwal = self.after(260, self.tutup_anak)
 
         def keluar(_e):
-            for w in widgets:
-                w.config(bg=PANEL)
-            kiri.config(fg=warna)
-            if panah is not None:
-                panah.config(fg=warna)
+            if self.anak is not None and self.anak_sumber is it:
+                return  # baris induk tetap menyala selama sub-menunya terbuka
+            warnai(False)
 
         for w in widgets:
             w.bind("<Enter>", masuk)
             w.bind("<Leave>", keluar)
-            w.bind("<Button-1>", lambda e, it=it: self.pilih(it))
+            w.bind("<Button-1>", lambda e, it=it, row=row, wr=warnai: self.pilih(it, row, wr))
 
-    def pilih(self, it):
+    def buka_anak(self, it, row, warnai):
+        self.jadwal = None
+        self.tutup_anak()
+        x_kanan = self.winfo_rootx() + self.winfo_width() - 1
+        x_kiri = self.winfo_rootx() + 1
+        y = row.winfo_rooty() - 2
+        self.anak = PopMenu(self.app, it[1], x_kanan, y, bawah=False, induk=self,
+                            kiri_x=x_kiri)
+        self.anak_sumber = it
+        self.anak_warnai = warnai
+
+    def tutup_anak(self):
+        self.batal_jadwal()
+        if self.anak is not None:
+            a, self.anak = self.anak, None
+            a.tutup()
+            if self.anak_warnai is not None:
+                try:
+                    self.anak_warnai(False)
+                except tk.TclError:
+                    pass
+            self.anak_warnai = None
+            self.anak_sumber = None
+
+    def pilih(self, it, row, warnai):
         aksi = it[1]
-        if aksi == "back":
-            self.items = self.stack.pop()
-            self.render()
-            self.letak()
-            return
         if isinstance(aksi, list):
-            self.stack.append(self.items)
-            self.items = [("◂ Kembali", "back"), ("-",)] + aksi
-            self.render()
-            self.letak()
+            self.batal_jadwal()
+            if self.anak is None or self.anak_sumber is not it:
+                self.buka_anak(it, row, warnai)
             return
         app = self.app
-        self.tutup()
+        self.akar().tutup()
         app.root.after(40, aksi)
 
     def letak(self):
@@ -727,29 +811,48 @@ class PopMenu(tk.Toplevel):
         w, h = self.winfo_reqwidth(), self.winfo_reqheight()
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         x = self.x - (w if self.kanan else 0)
+        if self.kiri_x is not None and x + w > sw:
+            x = self.kiri_x - w  # tidak muat di kanan: buka ke sisi kiri
         y = self.y - h if self.bawah else self.y
         x = max(0, min(x, sw - w))
         y = max(0, min(y, sh - h))
         self.geometry("+%d+%d" % (x, y))
 
+    def dalam(self, e):
+        x0, y0 = self.winfo_rootx(), self.winfo_rooty()
+        if x0 <= e.x_root < x0 + self.winfo_width() and y0 <= e.y_root < y0 + self.winfo_height():
+            return True
+        return self.anak.dalam(e) if self.anak is not None else False
+
     def klik_luar(self, e):
         try:
-            x0, y0 = self.winfo_rootx(), self.winfo_rooty()
-            dalam = (x0 <= e.x_root < x0 + self.winfo_width()
-                     and y0 <= e.y_root < y0 + self.winfo_height())
+            ok = self.dalam(e)
         except tk.TclError:
             return  # jendela sudah ditutup oleh pilihan menu
-        if not dalam:
+        if not ok:
             self.tutup()
 
     def tutup(self):
+        self.batal_jadwal()
+        if self.anak is not None:
+            a, self.anak = self.anak, None
+            try:
+                a.tutup()
+            except tk.TclError:
+                pass
+        if self.induk is None:
+            try:
+                self.grab_release()
+            except Exception:
+                pass
+            if self.app.popup is self:
+                self.app.popup = None
+        elif self.induk.anak is self:
+            self.induk.anak = None
         try:
-            self.grab_release()
-        except Exception:
+            self.destroy()
+        except tk.TclError:
             pass
-        if self.app.popup is self:
-            self.app.popup = None
-        self.destroy()
 
 
 # ------------------------------------------------------------------ aplikasi
@@ -788,6 +891,7 @@ class App:
         self.lirik_teks = ""
         self.lirik_ada = False
         self.mode_art = False
+        self.lirik_jalan = True
         self.art_pil = None
         self.art_tk = None
         self.art_status = ""
@@ -833,6 +937,12 @@ class App:
                                     highlightthickness=0, cursor="hand2")
         self.ikon_lirik.place(x=4, rely=0.5, anchor="w")
         self.ikon_lirik.bind("<Button-1>", lambda e: self.toggle_lirik())
+        self.ikon_skin = tk.Canvas(head, width=26, height=22, bg=PANEL,
+                                   highlightthickness=0, cursor="hand2")
+        self.ikon_skin.place(x=34, rely=0.5, anchor="w")
+        self.ikon_skin.bind("<Button-1>", lambda e: self.skin_berikutnya(1))
+        self.ikon_skin.bind("<Button-3>", lambda e: self.skin_berikutnya(-1))
+        self.gambar_ikon_skin()
 
         body = tk.Frame(r, bg=BG)
         body.pack(fill="both", expand=True, padx=5, pady=3)
@@ -983,17 +1093,22 @@ class App:
         self.txt_lirik.tag_config("aktif", background=SEL_BG, foreground=SEL_FG,
                                   font=F(8, "bold"))
         self.txt_lirik.bind("<MouseWheel>", self.lirik_manual_set, add="+")
+        self.btn_jalan = tk.Canvas(kl, width=34, height=34, bg=PANEL,
+                                   highlightthickness=0, cursor="hand2")
+        self.btn_jalan.place(relx=1.0, x=-16, y=2, anchor="ne")
+        self.btn_jalan.bind("<Button-1>", lambda e: self.toggle_jalan())
+        self.gambar_btn_jalan()
         sbl.bind("<Button-1>", self.lirik_manual_set, add="+")
         sbl.bind("<B1-Motion>", self.lirik_manual_set, add="+")
         # mode album art (menggantikan daftar lagu saat diaktifkan)
         self.frame_art = tk.Frame(self.area, bg=BG)
         hdr2 = tk.Frame(self.frame_art, bg=BG)
         hdr2.pack(fill="x", pady=(3, 1))
-        tk.Label(hdr2, text="Album Art", bg=BG, fg=TEXT, font=F(7, "bold")).pack(side="left")
         for teks, cmd, warna, fg in (
                 ("Back", self.tutup_art, VOLBTN, kontras(VOLBTN)),
                 ("Hapus", self.hapus_art, BTN, BTN_FG),
                 ("Save As", self.simpan_art, VOLBTN, kontras(VOLBTN)),
+                ("Save", self.simpan_art_ke_file, VOLBTN, kontras(VOLBTN)),
                 ("Download", self.unduh_art, VOLBTN, kontras(VOLBTN)),
                 ("Insert Pictures", self.sisip_art, VOLBTN, kontras(VOLBTN))):
             tk.Button(hdr2, text=teks, font=F(7, "bold"), bg=warna, fg=fg,
@@ -1525,18 +1640,19 @@ class App:
 
     def daftar_skin_saya(self):
         hasil = {}
-        try:
-            for n in sorted(os.listdir(SKIN_DIR)):
-                if n.lower().endswith(".json"):
-                    try:
-                        with open(os.path.join(SKIN_DIR, n), "r", encoding="utf-8") as f:
-                            d = json.load(f)
-                        if isinstance(d, dict):
-                            hasil[os.path.splitext(n)[0]] = d
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+        for folder in (SKIN_CADANGAN, SKIN_DIR):
+            try:
+                for n in sorted(os.listdir(folder)):
+                    if n.lower().endswith(".json"):
+                        try:
+                            with open(os.path.join(folder, n), "r", encoding="utf-8") as f:
+                                d = json.load(f)
+                            if isinstance(d, dict):
+                                hasil[os.path.splitext(n)[0]] = d
+                        except Exception:
+                            pass
+            except Exception:
+                pass
         return hasil
 
     def bersih_skin(self, d):
@@ -1625,13 +1741,10 @@ class App:
         dlg.geometry("+%d+%d" % (self.root.winfo_rootx() + 20, self.root.winfo_rooty() + 60))
 
     def simpan_skin(self):
-        try:
-            os.makedirs(SKIN_DIR, exist_ok=True)
-        except Exception:
-            pass
+        folder = self.folder_skin_tulis()
         awal = self.skin_nama if self.skin_nama not in ("Kustom", "") else "Skin saya"
         f = filedialog.asksaveasfilename(
-            title="Save as skin", initialdir=SKIN_DIR, defaultextension=".json",
+            title="Save as skin", initialdir=folder, defaultextension=".json",
             initialfile=awal.replace(" ", "_") + ".json",
             filetypes=[("Skin Jukebox-PC", "*.json")])
         if not f:
@@ -1651,7 +1764,7 @@ class App:
 
     def muat_skin_file(self):
         f = filedialog.askopenfilename(
-            title="Muat skin", initialdir=SKIN_DIR if os.path.isdir(SKIN_DIR) else None,
+            title="Muat skin", initialdir=SKIN_DIR if os.path.isdir(SKIN_DIR) else SKIN_CADANGAN,
             filetypes=[("Skin Jukebox-PC", "*.json")])
         if not f:
             return
@@ -1807,7 +1920,8 @@ class App:
 
     def sinkron_lirik(self):
         """Nyalakan baris lirik yang sedang dinyanyikan dan gulir otomatis."""
-        if not (self.mode_lirik and self.lirik_ada and self.eng.file is not None):
+        if not (self.mode_lirik and self.lirik_jalan and self.lirik_ada
+                and self.eng.file is not None):
             return
         t = self.txt_lirik
         p = self.eng.posisi_dengar()
@@ -2066,6 +2180,94 @@ class App:
         c.create_line(9, 11, 17, 11, fill=fg, width=2)
         c.create_line(9, 14, 14, 14, fill=fg, width=2)
 
+    # ------------------------------------------------------ ganti skin cepat
+    def semua_skin(self):
+        return (list(SKINS_MODERN.items()) + list(SKINS_KLASIK.items())
+                + list(self.daftar_skin_saya().items()))
+
+    def skin_berikutnya(self, arah=1):
+        daftar = self.semua_skin()
+        nama = [n for n, _ in daftar]
+        i = nama.index(self.skin_nama) if self.skin_nama in nama else (0 if arah > 0 else 1)
+        n, d = daftar[(i + arah) % len(daftar)]
+        self.root.after(10, lambda: self.ganti_skin(d, n))
+
+    def gambar_ikon_skin(self):
+        c = self.ikon_skin
+        c.delete("all")
+        c.create_oval(4, 4, 22, 19, outline=TEXT, width=2)
+        c.create_oval(8, 8, 12, 12, fill=BTN, outline="")
+        c.create_oval(13, 7, 17, 11, fill=LIT, outline="")
+        c.create_oval(15, 12, 19, 16, fill=WAVE_FG, outline="")
+
+    # ------------------------------------------------- tombol ON/OFF lirik
+    def gambar_btn_jalan(self):
+        c = self.btn_jalan
+        c.delete("all")
+        c.create_oval(2, 2, 32, 32, fill="#f5c518", outline="#c99a00", width=1)
+        c.create_text(17, 17, text="ON" if self.lirik_jalan else "OFF", fill="white",
+                      font=F(8, "bold"))
+
+    def toggle_jalan(self):
+        self.lirik_jalan = not self.lirik_jalan
+        self.gambar_btn_jalan()
+        self.lirik_aktif = -2
+        self.lirik_scroll_untuk = -2
+        if not self.lirik_jalan:
+            self.txt_lirik.tag_remove("aktif", "1.0", "end")
+        self.simpan_config()
+
+    # ----------------------------------------- simpan gambar ke file lagu
+    def simpan_art_ke_file(self):
+        if not (0 <= self.idx < len(self.playlist)):
+            messagebox.showinfo("Album Art", "Putar atau pilih lagu dulu.")
+            return
+        if self.art_pil is None:
+            messagebox.showinfo("Album Art", "Belum ada gambar untuk disimpan.")
+            return
+        path = self.playlist[self.idx]
+        if not path.lower().endswith((".mp3", ".flac", ".ogg")):
+            messagebox.showinfo("Album Art", "Format file lagu ini tidak mendukung gambar sampul.")
+            return
+        if not messagebox.askyesno(
+                "Simpan ke file lagu",
+                "Gambar ini akan ditanamkan ke dalam file lagu aslinya "
+                "(isi file MP3 diubah):\n\n%s\n\nLanjutkan?" % os.path.basename(path)):
+            return
+        buf = io.BytesIO()
+        self.art_pil.convert("RGB").save(buf, "JPEG", quality=90)
+        data = buf.getvalue()
+        sedang = self.eng.file is not None
+        pos, jeda = self.eng.position(), self.eng.paused
+        if sedang:
+            self.eng.close()  # Windows tidak mengizinkan menulis file yang sedang dibuka
+        galat = None
+        try:
+            tanam_gambar(path, data)
+        except Exception as ex:
+            galat = ex
+        if sedang:
+            self.putar(self.idx, mulai_jeda=jeda)
+            self.eng.seek(pos)
+        if galat is not None:
+            messagebox.showerror("Gagal menyimpan ke file", str(galat))
+        else:
+            messagebox.showinfo("Tersimpan", "Gambar sudah ditanamkan ke file lagu.")
+
+    def folder_skin_tulis(self):
+        """Folder skin di folder aplikasi; kalau tidak boleh ditulis, pakai AppData."""
+        for d in (SKIN_DIR, SKIN_CADANGAN):
+            try:
+                os.makedirs(d, exist_ok=True)
+                uji = os.path.join(d, ".uji")
+                with open(uji, "w") as f:
+                    f.write("x")
+                os.remove(uji)
+                return d
+            except Exception:
+                continue
+        return SKIN_CADANGAN
+
     # ---------------------------------------------------------------- lain
     def tentang(self):
         messagebox.showinfo(
@@ -2083,6 +2285,7 @@ class App:
             self.playlist = [p for p in d.get("playlist", []) if os.path.exists(p)]
             self.volume = int(d.get("volume", 50))
             self.skin_nama = str(d.get("skin_nama", "Klasik LCG"))
+            self.lirik_jalan = bool(d.get("lirik_jalan", True))
             if isinstance(d.get("skin"), dict):
                 self.skin = d["skin"]
         except Exception:
@@ -2092,7 +2295,8 @@ class App:
         try:
             with open(CONFIG, "w", encoding="utf-8") as f:
                 json.dump({"playlist": self.playlist, "volume": self.volume,
-                           "skin_nama": self.skin_nama, "skin": self.skin}, f)
+                           "skin_nama": self.skin_nama, "skin": self.skin,
+                           "lirik_jalan": self.lirik_jalan}, f)
         except Exception:
             pass
 
