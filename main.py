@@ -929,10 +929,16 @@ class App:
         head.pack(fill="x")
         tk.Label(head, text="LCG Jukebox", bg=HEAD, fg=HEAD_FG,
                  font=F(11, "bold")).pack(side="left", expand=True, pady=4)
-        self.btn_timer = tk.Button(head, text="⏱", font=F(9), bg=PANEL, fg=TEXT,
+        kanan_head = tk.Frame(head, bg=HEAD)
+        kanan_head.place(relx=1.0, x=-4, rely=0.5, anchor="e")
+        self.ikon_art = tk.Canvas(kanan_head, width=26, height=22, bg=PANEL,
+                                  highlightthickness=0, cursor="hand2")
+        self.ikon_art.pack(side="left", padx=(0, 4))
+        self.ikon_art.bind("<Button-1>", lambda e: self.toggle_art())
+        self.btn_timer = tk.Button(kanan_head, text="⏱", font=F(9), bg=PANEL, fg=TEXT,
                                    relief="flat", padx=2, pady=0,
                                    command=self.popup_timer)
-        self.btn_timer.place(relx=1.0, x=-4, rely=0.5, anchor="e")
+        self.btn_timer.pack(side="left")
         self.ikon_lirik = tk.Canvas(head, width=26, height=22, bg=PANEL,
                                     highlightthickness=0, cursor="hand2")
         self.ikon_lirik.place(x=4, rely=0.5, anchor="w")
@@ -1074,7 +1080,6 @@ class App:
         hdr.pack(fill="x", pady=(3, 1))
         tk.Label(hdr, text="Lirik", bg=BG, fg=TEXT, font=F(8, "bold")).pack(side="left")
         for teks, cmd, warna, fg in (
-                ("Back", self.tutup_lirik, VOLBTN, kontras(VOLBTN)),
                 ("Hapus", self.hapus_lirik, BTN, BTN_FG),
                 ("Save As", self.simpan_lirik, VOLBTN, kontras(VOLBTN)),
                 ("Download", self.unduh_lirik, VOLBTN, kontras(VOLBTN))):
@@ -1105,7 +1110,6 @@ class App:
         hdr2 = tk.Frame(self.frame_art, bg=BG)
         hdr2.pack(fill="x", pady=(3, 1))
         for teks, cmd, warna, fg in (
-                ("Back", self.tutup_art, VOLBTN, kontras(VOLBTN)),
                 ("Hapus", self.hapus_art, BTN, BTN_FG),
                 ("Save As", self.simpan_art, VOLBTN, kontras(VOLBTN)),
                 ("Save", self.simpan_art_ke_file, VOLBTN, kontras(VOLBTN)),
@@ -1794,11 +1798,6 @@ class App:
         if self.mode_lirik:
             self.muat_lirik()
 
-    def tutup_lirik(self):
-        """Tombol Back: tutup mode lirik dan tampilkan lagi daftar lagu."""
-        self.mode_lirik = False
-        self.terapkan_mode_lirik()
-
     def terapkan_mode_lirik(self):
         for f in (self.frame_daftar, self.frame_lirik, self.frame_art):
             f.pack_forget()
@@ -1813,6 +1812,7 @@ class App:
         else:
             self.frame_daftar.pack(fill="both", expand=True)
         self.warna_ikon_lirik()
+        self.warna_ikon_art()
 
     def tulis_lirik(self, teks):
         t = self.txt_lirik
@@ -2023,10 +2023,6 @@ class App:
         if self.mode_art:
             self.tampil_art()
 
-    def tutup_art(self):
-        self.mode_art = False
-        self.terapkan_mode_lirik()
-
     def tampil_art(self):
         if not self.mode_art:
             return
@@ -2167,6 +2163,17 @@ class App:
                 "Gambar ini tertanam di dalam file lagu, jadi tidak dihapus dari file.\n\n"
                 "Tombol Hapus hanya menghapus gambar yang diunduh atau disisipkan lewat "
                 "aplikasi.")
+
+    def warna_ikon_art(self):
+        c = self.ikon_art
+        aktif = self.mode_art
+        bg = SEL_BG if aktif else PANEL
+        fg = SEL_FG if aktif else TEXT
+        c.config(bg=bg)
+        c.delete("all")
+        c.create_rectangle(4, 4, 22, 19, outline=fg, width=2)          # bingkai foto
+        c.create_oval(15, 7, 19, 11, outline=fg, width=1)                # matahari
+        c.create_polygon(6, 17, 11, 10, 15, 15, 17, 13, 20, 17, fill=fg, outline=fg)  # gunung
 
     def warna_ikon_lirik(self):
         c = self.ikon_lirik
