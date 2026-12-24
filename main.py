@@ -403,6 +403,188 @@ def ambil_cover(path):
     return None
 
 
+# ikon header (dari gambar Anda), ditanam di dalam kode agar tidak perlu file tambahan
+IKON_B64 = {
+    "timer": (
+        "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"
+    ),
+    "lirik": (
+        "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"
+        "hZ53Gb/wI0VHzXoaEQsgAAAABJRU5ErkJggg=="
+    ),
+    "skin": (
+        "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"
+        "5CYII="
+    ),
+}
+
+
+def muat_ikon(nama, ukuran=22):
+    im = Image.open(io.BytesIO(base64.b64decode("".join(IKON_B64[nama]))))
+    im = im.convert("RGBA").resize((ukuran, ukuran), Image.LANCZOS)
+    return ImageTk.PhotoImage(im)
+
+
 def tanam_gambar(path, data):
     """Tanamkan gambar sampul (JPEG, bytes) ke dalam file lagu aslinya."""
     low = path.lower()
@@ -892,6 +1074,9 @@ class App:
         self.lirik_ada = False
         self.mode_art = False
         self.lirik_jalan = True
+        self.skin_random = False
+        self.notif = None
+        self.notif_after = None
         self.art_pil = None
         self.art_tk = None
         self.art_status = ""
@@ -925,6 +1110,7 @@ class App:
 
     def buat_ui(self):
         r = self.root
+        self.ikon = {n: muat_ikon(n) for n in IKON_B64}
         head = tk.Frame(r, bg=HEAD)
         head.pack(fill="x")
         tk.Label(head, text="LCG Jukebox", bg=HEAD, fg=HEAD_FG,
@@ -935,17 +1121,19 @@ class App:
                                   highlightthickness=0, cursor="hand2")
         self.ikon_art.pack(side="left", padx=(0, 4))
         self.ikon_art.bind("<Button-1>", lambda e: self.toggle_art())
-        self.btn_timer = tk.Button(kanan_head, text="⏱", font=F(9), bg=PANEL, fg=TEXT,
-                                   relief="flat", padx=2, pady=0,
+        self.btn_timer = tk.Button(kanan_head, image=self.ikon["timer"], text="",
+                                   compound="left", font=F(9, "bold"), bg=HEAD, fg=HEAD_FG,
+                                   activebackground=HEAD, activeforeground=HEAD_FG,
+                                   relief="flat", bd=0, padx=2, pady=0,
                                    command=self.popup_timer)
         self.btn_timer.pack(side="left")
-        self.ikon_lirik = tk.Canvas(head, width=26, height=22, bg=PANEL,
+        self.ikon_lirik = tk.Canvas(head, width=28, height=26, bg=HEAD,
                                     highlightthickness=0, cursor="hand2")
         self.ikon_lirik.place(x=4, rely=0.5, anchor="w")
         self.ikon_lirik.bind("<Button-1>", lambda e: self.toggle_lirik())
-        self.ikon_skin = tk.Canvas(head, width=26, height=22, bg=PANEL,
+        self.ikon_skin = tk.Canvas(head, width=28, height=26, bg=HEAD,
                                    highlightthickness=0, cursor="hand2")
-        self.ikon_skin.place(x=34, rely=0.5, anchor="w")
+        self.ikon_skin.place(x=36, rely=0.5, anchor="w")
         self.ikon_skin.bind("<Button-1>", lambda e: self.skin_berikutnya(1))
         self.ikon_skin.bind("<Button-3>", lambda e: self.skin_berikutnya(-1))
         self.gambar_ikon_skin()
@@ -1080,7 +1268,7 @@ class App:
         hdr.pack(fill="x", pady=(3, 1))
         tk.Label(hdr, text="Lirik", bg=BG, fg=TEXT, font=F(8, "bold")).pack(side="left")
         for teks, cmd, warna, fg in (
-                ("Hapus", self.hapus_lirik, BTN, BTN_FG),
+                ("Delete", self.hapus_lirik, BTN, BTN_FG),
                 ("Save As", self.simpan_lirik, VOLBTN, kontras(VOLBTN)),
                 ("Download", self.unduh_lirik, VOLBTN, kontras(VOLBTN))):
             tk.Button(hdr, text=teks, font=F(7, "bold"), bg=warna, fg=fg,
@@ -1110,11 +1298,11 @@ class App:
         hdr2 = tk.Frame(self.frame_art, bg=BG)
         hdr2.pack(fill="x", pady=(3, 1))
         for teks, cmd, warna, fg in (
-                ("Hapus", self.hapus_art, BTN, BTN_FG),
+                ("Delete", self.hapus_art, BTN, BTN_FG),
                 ("Save As", self.simpan_art, VOLBTN, kontras(VOLBTN)),
                 ("Save", self.simpan_art_ke_file, VOLBTN, kontras(VOLBTN)),
-                ("Download", self.unduh_art, VOLBTN, kontras(VOLBTN)),
-                ("Insert Pictures", self.sisip_art, VOLBTN, kontras(VOLBTN))):
+                ("Insert", self.sisip_art, VOLBTN, kontras(VOLBTN)),
+                ("Download", self.unduh_art, VOLBTN, kontras(VOLBTN))):
             tk.Button(hdr2, text=teks, font=F(7, "bold"), bg=warna, fg=fg,
                       activebackground=warna, activeforeground=fg, relief="flat",
                       padx=3, pady=0, command=cmd).pack(side="right", padx=1)
@@ -1375,6 +1563,7 @@ class App:
     def putar(self, i, mulai_jeda=False):
         if not (0 <= i < len(self.playlist)):
             return
+        lama = self.idx
         try:
             self.eng.load(self.playlist[i], paused=mulai_jeda)
         except Exception as ex:
@@ -1390,6 +1579,8 @@ class App:
         self.listbox.see(i)
         self.tampil_info()
         self.btn_play.config(text="▶" if mulai_jeda else "▮▮")
+        if self.skin_random and i != lama:
+            self.root.after(60, self.skin_acak)  # ganti lagu -> ganti skin
 
     def toggle(self):
         if self.idx < 0:
@@ -1466,7 +1657,7 @@ class App:
     def set_timer(self, menit):
         self.timer_end = time.time() + menit * 60 if menit > 0 else None
         if menit <= 0:
-            self.btn_timer.config(text="⏱")
+            self.btn_timer.config(text="")
 
     def timer_sendiri(self):
         m = simpledialog.askinteger("Timer", "Berhenti setelah berapa menit?",
@@ -1578,9 +1769,9 @@ class App:
                 if not e.paused:
                     e.paused = True
                     self.btn_play.config(text="▶")
-                self.btn_timer.config(text="⏱")
+                self.btn_timer.config(text="")
             else:
-                self.btn_timer.config(text="⏱ " + fmt(sisa))
+                self.btn_timer.config(text=" " + fmt(sisa))
         self.gambar_gelombang()
 
     # ------------------------------------------------------------------ menu
@@ -1632,7 +1823,10 @@ class App:
             return [(n, (lambda n=n, d=d: self.ganti_skin(d, n)),
                      {"cek": n == self.skin_nama}) for n, d in kumpulan.items()]
 
-        items = [("Modern", paket(SKINS_MODERN)), ("Klasik", paket(SKINS_KLASIK))]
+        items = [("Skin Random: " + ("ON" if self.skin_random else "OFF"),
+                  self.toggle_skin_random, {"cek": self.skin_random}),
+                 ("-",),
+                 ("Modern", paket(SKINS_MODERN)), ("Klasik", paket(SKINS_KLASIK))]
         saya = self.daftar_skin_saya()
         if saya:
             items.append(("Skin saya", paket(saya)))
@@ -1678,6 +1872,7 @@ class App:
         pakai_skin(self.skin)
         self.bangun_ulang()
         self.simpan_config()
+        self.tampil_notif("Skin: " + nama)
 
     def bangun_ulang(self):
         """Bangun ulang tampilan dengan warna skin yang baru (lagu tetap berjalan)."""
@@ -2052,7 +2247,7 @@ class App:
             if self.art_status:
                 teks = self.art_status
             elif 0 <= self.idx < len(self.playlist):
-                teks = "Belum ada gambar sampul.\n\nKlik Download atau Insert Pictures."
+                teks = "Belum ada gambar sampul.\n\nKlik Download atau Insert."
             else:
                 teks = "Putar atau pilih lagu dulu."
             c.create_text(w // 2, h // 2, text=teks, fill=TEXT, font=F(8),
@@ -2096,7 +2291,7 @@ class App:
                 self.art_status = ("Tidak bisa terhubung ke internet.\n\n"
                                    "Klik Download untuk mencoba lagi." if gagal else
                                    "Gambar sampul tidak ditemukan.\n\n"
-                                   "Coba Insert Pictures untuk memilih gambar sendiri.")
+                                   "Coba Insert untuk memilih gambar sendiri.")
                 self.gambar_art()
 
     def sisip_art(self):
@@ -2105,7 +2300,7 @@ class App:
             messagebox.showinfo("Album Art", "Putar atau pilih lagu dulu.")
             return
         f = filedialog.askopenfilename(
-            title="Insert Pictures",
+            title="Insert",
             filetypes=[("Gambar", "*.jpg *.jpeg *.png *.bmp *.webp"), ("Semua", "*.*")])
         if not f:
             return
@@ -2161,7 +2356,7 @@ class App:
             messagebox.showinfo(
                 "Album Art",
                 "Gambar ini tertanam di dalam file lagu, jadi tidak dihapus dari file.\n\n"
-                "Tombol Hapus hanya menghapus gambar yang diunduh atau disisipkan lewat "
+                "Tombol Delete hanya menghapus gambar yang diunduh atau disisipkan lewat "
                 "aplikasi.")
 
     def warna_ikon_art(self):
@@ -2177,15 +2372,45 @@ class App:
 
     def warna_ikon_lirik(self):
         c = self.ikon_lirik
-        aktif = self.mode_lirik
-        bg = SEL_BG if aktif else PANEL
-        fg = SEL_FG if aktif else TEXT
-        c.config(bg=bg)
+        c.config(bg=LIT if self.mode_lirik else HEAD)  # bingkai hijau saat lirik aktif
         c.delete("all")
-        c.create_rectangle(6, 4, 20, 18, outline=fg, width=2)
-        c.create_line(9, 8, 17, 8, fill=fg, width=2)
-        c.create_line(9, 11, 17, 11, fill=fg, width=2)
-        c.create_line(9, 14, 14, 14, fill=fg, width=2)
+        c.create_image(14, 13, image=self.ikon["lirik"])
+
+    # ------------------------------------------------- skin random & notifikasi
+    def toggle_skin_random(self):
+        self.skin_random = not self.skin_random
+        self.simpan_config()
+        self.tampil_notif("Skin Random: " + ("ON" if self.skin_random else "OFF"))
+
+    def skin_acak(self):
+        pilihan = [(n, d) for n, d in self.semua_skin() if n != self.skin_nama]
+        if pilihan:
+            n, d = random.choice(pilihan)
+            self.ganti_skin(d, n)
+
+    def tampil_notif(self, teks):
+        """Notifikasi mengambang di bagian atas jendela, hilang sendiri setelah beberapa detik."""
+        self.hapus_notif()
+        self.notif = tk.Label(self.root, text=teks, bg=SEL_BG, fg=SEL_FG, font=F(9, "bold"),
+                              padx=14, pady=5, highlightthickness=1,
+                              highlightbackground=SEL_FG)
+        self.notif.place(relx=0.5, y=6, anchor="n")
+        self.notif.lift()
+        self.notif_after = self.root.after(2500, self.hapus_notif)
+
+    def hapus_notif(self):
+        if self.notif_after is not None:
+            try:
+                self.root.after_cancel(self.notif_after)
+            except Exception:
+                pass
+            self.notif_after = None
+        if self.notif is not None:
+            try:
+                self.notif.destroy()
+            except Exception:
+                pass
+            self.notif = None
 
     # ------------------------------------------------------ ganti skin cepat
     def semua_skin(self):
@@ -2201,11 +2426,9 @@ class App:
 
     def gambar_ikon_skin(self):
         c = self.ikon_skin
+        c.config(bg=HEAD)
         c.delete("all")
-        c.create_oval(4, 4, 22, 19, outline=TEXT, width=2)
-        c.create_oval(8, 8, 12, 12, fill=BTN, outline="")
-        c.create_oval(13, 7, 17, 11, fill=LIT, outline="")
-        c.create_oval(15, 12, 19, 16, fill=WAVE_FG, outline="")
+        c.create_image(14, 13, image=self.ikon["skin"])
 
     # ------------------------------------------------- tombol ON/OFF lirik
     def gambar_btn_jalan(self):
@@ -2293,6 +2516,7 @@ class App:
             self.volume = int(d.get("volume", 50))
             self.skin_nama = str(d.get("skin_nama", "Klasik LCG"))
             self.lirik_jalan = bool(d.get("lirik_jalan", True))
+            self.skin_random = bool(d.get("skin_random", False))
             if isinstance(d.get("skin"), dict):
                 self.skin = d["skin"]
         except Exception:
@@ -2303,7 +2527,8 @@ class App:
             with open(CONFIG, "w", encoding="utf-8") as f:
                 json.dump({"playlist": self.playlist, "volume": self.volume,
                            "skin_nama": self.skin_nama, "skin": self.skin,
-                           "lirik_jalan": self.lirik_jalan}, f)
+                           "lirik_jalan": self.lirik_jalan,
+                           "skin_random": self.skin_random}, f)
         except Exception:
             pass
 
