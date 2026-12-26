@@ -791,14 +791,17 @@ def urutkan_hasil(hasil, kata, dur):
 
 
 def sinkron_ok(h, dur):
-    return bool(h.get("syncedLyrics")) and (not dur or abs((h.get("duration") or 0) - dur) <= 20)
+    return bool(h.get("syncedLyrics"))
+
+
+def durasi_beda(h, dur):
+    return bool(dur) and abs((h.get("duration") or 0) - dur) > 20
 
 
 def buat_data(h, dur=0):
-    # Bila durasi lagu jauh berbeda (mis. versi cover), waktu pada lirik tidak akan cocok,
-    # jadi dipakai teks biasa saja.
-    lrc = h.get("syncedLyrics") or "" if sinkron_ok(h, dur) else ""
-    plain = h.get("plainLyrics") or hapus_waktu(h.get("syncedLyrics") or "")
+    # Lirik bertanda waktu selalu dipertahankan agar baris yang dinyanyikan tetap menyala.
+    lrc = h.get("syncedLyrics") or ""
+    plain = h.get("plainLyrics") or hapus_waktu(lrc)
     kepala = ("%s - %s" % (h.get("artistName", ""), h.get("trackName", ""))).strip(" -")
     return {"kepala": kepala, "plain": plain.strip(), "lrc": lrc.strip()}
 
@@ -2244,6 +2247,8 @@ class App:
                 for h in urut:
                     d = int(h.get("duration") or 0)
                     tanda = "sinkron" if sinkron_ok(h, dur) else "teks"
+                    if sinkron_ok(h, dur) and durasi_beda(h, dur):
+                        tanda = "sinkron, durasi beda"
                     lb.insert("end", "%s - %s  (%d:%02d, %s)" % (
                         h.get("artistName", ""), h.get("trackName", ""), d // 60, d % 60, tanda))
                 if urut:
