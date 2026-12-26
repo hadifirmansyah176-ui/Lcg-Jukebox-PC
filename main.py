@@ -761,21 +761,50 @@ def parse_lrc(lrc):
     return hasil
 
 
-def pilih_hasil(hasil, dur):
-    if not isinstance(hasil, list):
-        return None
-    bagus = [h for h in hasil if isinstance(h, dict) and not h.get("instrumental")
-             and (h.get("plainLyrics") or h.get("syncedLyrics"))]
-    if dur:
-        bagus = [h for h in bagus if abs((h.get("duration") or 0) - dur) <= 45]
-        bagus.sort(key=lambda h: abs((h.get("duration") or 0) - dur))
-    if not bagus:
-        return None
-    h = next((x for x in bagus if x.get("syncedLyrics")), bagus[0])
-    lrc = h.get("syncedLyrics") or ""
-    plain = h.get("plainLyrics") or hapus_waktu(lrc)
+def kata_kunci(t):
+    return [w for w in re.findall(r"\w+", t.lower()) if len(w) > 2]
+
+
+def skor_hasil(h, kata):
+    """Seberapa banyak kata kunci yang cocok dengan judul + artis hasil pencarian (0-1)."""
+    if not kata:
+        return 0.0
+    teks = ((h.get("trackName") or "") + " " + (h.get("artistName") or "")).lower()
+    return sum(1 for w in kata if w in teks) / len(kata)
+
+
+def punya_lirik(h):
+    return (isinstance(h, dict) and not h.get("instrumental")
+            and bool(h.get("plainLyrics") or h.get("syncedLyrics")))
+
+
+def urutkan_hasil(hasil, kata, dur):
+    """Urutkan hasil: nama paling cocok, lalu durasi paling dekat, lalu yang bertanda waktu."""
+    bagus = [h for h in hasil if punya_lirik(h)] if isinstance(hasil, list) else []
+
+    def kunci(h):
+        selisih = abs((h.get("duration") or 0) - dur) if dur else 0
+        return (-skor_hasil(h, kata), selisih, 0 if h.get("syncedLyrics") else 1)
+
+    bagus.sort(key=kunci)
+    return bagus
+
+
+def sinkron_ok(h, dur):
+    return bool(h.get("syncedLyrics")) and (not dur or abs((h.get("duration") or 0) - dur) <= 20)
+
+
+def buat_data(h, dur=0):
+    # Bila durasi lagu jauh berbeda (mis. versi cover), waktu pada lirik tidak akan cocok,
+    # jadi dipakai teks biasa saja.
+    lrc = h.get("syncedLyrics") or "" if sinkron_ok(h, dur) else ""
+    plain = h.get("plainLyrics") or hapus_waktu(h.get("syncedLyrics") or "")
     kepala = ("%s - %s" % (h.get("artistName", ""), h.get("trackName", ""))).strip(" -")
     return {"kepala": kepala, "plain": plain.strip(), "lrc": lrc.strip()}
+
+
+def cari_daftar_lirik(query):
+    return http_json("https://lrclib.net/api/search?" + urllib.parse.urlencode({"q": query}))
 
 
 def http_bytes(url, timeout=15, batas=8_000_000):
@@ -832,17 +861,27 @@ def cari_art_online(judul, artis, nama_file):
 
 
 def cari_lirik_online(judul, artis, nama_file, dur):
-    """Cari lirik di lrclib.net (layanan lirik gratis). Mengembalikan teks atau None."""
-    for a, t in kandidat_judul(judul, artis, nama_file):
-        if a:
-            urls = [{"track_name": t, "artist_name": a}, {"q": a + " " + t}]
-        else:
-            urls = [{"q": t}]
-        for params in urls:
-            hasil = http_json("https://lrclib.net/api/search?" + urllib.parse.urlencode(params))
-            teks = pilih_hasil(hasil, dur)
-            if teks:
-                return teks
+    """Cari lirik otomatis di lrclib.net. Hanya hasil yang namanya cukup cocok yang dipakai.
+    Urutan judul/artis dicoba dua arah (Artis - Judul maupun Judul - Artis)."""
+    dari_file = bersihkan_judul(nama_file)
+    a, t = pisah_artis_judul(dari_file)
+    ref = kata_kunci(" ".join(x for x in (a, t) if x))
+    jb = bersihkan_judul(judul)
+    queries = [dari_file.replace(" - ", " ")]
+    if artis and artis.lower() != "unknown":
+        queries.append((artis + " " + jb.replace(" - ", " ")).strip())
+    queries.append(jb.replace(" - ", " "))
+    if a:
+        queries += [t + " " + a, t]
+    dilihat = set()
+    for q in queries:
+        q = q.strip()
+        if not q or q.lower() in dilihat:
+            continue
+        dilihat.add(q.lower())
+        urut = urutkan_hasil(cari_daftar_lirik(q), ref, dur)
+        if urut and skor_hasil(urut[0], ref) >= 0.6:
+            return buat_data(urut[0], dur)
     return None
 
 
@@ -1146,8 +1185,8 @@ class App:
         atas.pack(fill="x")
         p = panel(atas)
         p.pack(side="left", fill="y")
-        self.lbl_time = tk.Label(p, text="-0:00", bg=PANEL, fg=TEXT,
-                                 font=F(11, "bold"), width=6)
+        self.lbl_time = tk.Label(p, text="0:00 / -0:00", bg=PANEL, fg=TEXT,
+                                 font=F(10, "bold"), width=12)
         self.lbl_time.pack(padx=4, pady=2)
         self.wave = tk.Canvas(atas, height=26, bg=WAVE_BG, highlightbackground=BORDER,
                               highlightthickness=1)
@@ -1756,11 +1795,11 @@ class App:
                 self.selesai_lagu()
             dur = e.duration()
             pos = e.position()
-            self.lbl_time.config(text="-" + fmt(dur - pos))
+            self.lbl_time.config(text="%s / -%s" % (fmt(pos), fmt(dur - pos)))
             if not self.dragging and dur > 0:
                 self.seek.set(int(pos / dur * 1000))
         else:
-            self.lbl_time.config(text="-0:00")
+            self.lbl_time.config(text="0:00 / -0:00")
         # timer berhenti
         if self.timer_end is not None:
             sisa = self.timer_end - time.time()
@@ -2095,19 +2134,14 @@ class App:
             if token != self.lirik_token or key != self.lirik_key:
                 continue
             if data:
-                try:
-                    os.makedirs(LIRIK_DIR, exist_ok=True)
-                    with open(self.berkas_lirik(key), "w", encoding="utf-8") as f:
-                        json.dump(data, f, ensure_ascii=False)
-                except Exception:
-                    pass
+                self.simpan_cache_lirik(key, data)
                 self.set_data(data)
             elif gagal:
                 self.set_lirik("Tidak bisa terhubung ke internet.\n\n"
-                               "Klik Download untuk mencoba lagi.")
+                               "Klik Download untuk mencari lirik yang pas.")
             else:
                 self.set_lirik("Lirik tidak ditemukan.\n\n"
-                               "Klik Download untuk mencoba lagi.")
+                               "Klik Download untuk mencari lirik yang pas.")
 
     def lirik_manual_set(self, _e=None):
         """Pengguna menggulung sendiri: hentikan gulir otomatis selama beberapa detik."""
@@ -2143,8 +2177,120 @@ class App:
                 frac = min(max((p - 0.06 * dur) / (0.88 * dur), 0.0), 1.0)
                 t.yview_moveto(frac * (1.0 - lihat))
 
+    def simpan_cache_lirik(self, key, data):
+        try:
+            os.makedirs(LIRIK_DIR, exist_ok=True)
+            with open(self.berkas_lirik(key), "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+        except Exception:
+            pass
+
     def unduh_lirik(self):
-        self.muat_lirik(paksa=True)
+        """Tombol Download: buka pencarian lirik agar bisa memilih lirik yang paling pas."""
+        if not (0 <= self.idx < len(self.playlist)):
+            messagebox.showinfo("Lirik", "Putar atau pilih lagu dulu.")
+            return
+        path = self.playlist[self.idx]
+        key = self.kunci_lagu(path)
+        nama = os.path.splitext(os.path.basename(path))[0]
+        dur = self.eng.duration() if self.eng.file is not None else 0
+        hasil_list = []
+        qq = queue.Queue()
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Cari lirik")
+        dlg.configure(bg=BG)
+        dlg.transient(self.root)
+        dlg.geometry("%dx%d+%d+%d" % (max(self.root.winfo_width() - 10, 280), 330,
+                                      self.root.winfo_rootx() + 5, self.root.winfo_rooty() + 60))
+        tk.Label(dlg, text="Cari lirik (artis dan judul):", bg=BG, fg=TEXT, font=F(9, "bold"),
+                 anchor="w").pack(fill="x", padx=8, pady=(8, 2))
+        baris = tk.Frame(dlg, bg=BG)
+        baris.pack(fill="x", padx=8)
+        var = tk.StringVar(value=bersihkan_judul(nama).replace(" - ", " "))
+        entry = tk.Entry(baris, textvariable=var, font=F(9))
+        entry.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        status = tk.Label(dlg, text="", bg=BG, fg=TEXT, font=F(8), anchor="w")
+        status.pack(fill="x", padx=8, pady=2)
+        kotak = panel(dlg)
+        kotak.pack(fill="both", expand=True, padx=8)
+        lb = tk.Listbox(kotak, bg=PANEL, fg=TEXT, font=F(8), selectbackground=SEL_BG,
+                        selectforeground=SEL_FG, activestyle="none", borderwidth=0,
+                        highlightthickness=0)
+        lb.pack(fill="both", expand=True)
+
+        def kerja(q):
+            try:
+                qq.put(("ok", q, cari_daftar_lirik(q)))
+            except Exception:
+                qq.put(("err", q, None))
+
+        def cek():
+            try:
+                jenis, q, data = qq.get_nowait()
+            except queue.Empty:
+                try:
+                    dlg.after(150, cek)
+                except tk.TclError:
+                    pass
+                return
+            try:
+                if jenis == "err":
+                    status.config(text="Tidak bisa terhubung ke internet.")
+                    return
+                urut = urutkan_hasil(data, kata_kunci(q), dur)[:30]
+                hasil_list[:] = urut
+                lb.delete(0, "end")
+                for h in urut:
+                    d = int(h.get("duration") or 0)
+                    tanda = "sinkron" if sinkron_ok(h, dur) else "teks"
+                    lb.insert("end", "%s - %s  (%d:%02d, %s)" % (
+                        h.get("artistName", ""), h.get("trackName", ""), d // 60, d % 60, tanda))
+                if urut:
+                    lb.selection_set(0)
+                    status.config(text="%d hasil. Pilih yang pas lalu klik Pakai." % len(urut))
+                else:
+                    status.config(text="Tidak ditemukan. Ubah kata kunci lalu klik Cari.")
+            except tk.TclError:
+                pass
+
+        def cari(_e=None):
+            q = var.get().strip()
+            if not q:
+                return
+            status.config(text="Mencari…")
+            lb.delete(0, "end")
+            hasil_list.clear()
+            threading.Thread(target=kerja, args=(q,), daemon=True).start()
+            cek()
+
+        def pakai(_e=None):
+            sel = lb.curselection()
+            if not sel or sel[0] >= len(hasil_list):
+                return
+            data = buat_data(hasil_list[sel[0]], dur)
+            self.lirik_token += 1  # batalkan pencarian otomatis yang mungkin masih berjalan
+            self.lirik_key = key
+            self.simpan_cache_lirik(key, data)
+            dlg.destroy()
+            if not self.mode_lirik:
+                self.mode_lirik = True
+                self.mode_art = False
+                self.terapkan_mode_lirik()
+            self.set_data(data)
+
+        tk.Button(baris, text="Cari", bg=VOLBTN, fg=kontras(VOLBTN), font=F(8, "bold"),
+                  relief="flat", command=cari).pack(side="left")
+        tombol = tk.Frame(dlg, bg=BG)
+        tombol.pack(fill="x", padx=8, pady=8)
+        tk.Button(tombol, text="Pakai", bg=BTN, fg=BTN_FG, font=F(9, "bold"), relief="flat",
+                  padx=10, command=pakai).pack(side="right", padx=(4, 0))
+        tk.Button(tombol, text="Tutup", font=F(9), relief="flat", padx=10,
+                  command=dlg.destroy).pack(side="right")
+        entry.bind("<Return>", cari)
+        lb.bind("<Double-Button-1>", pakai)
+        entry.focus_set()
+        cari()
 
     def simpan_lirik(self):
         if not self.lirik_ada:
@@ -2179,7 +2325,7 @@ class App:
                 os.remove(self.berkas_lirik(self.lirik_key))
             except Exception:
                 pass
-        self.set_lirik("Lirik dihapus.\n\nKlik Download untuk mengunduh lagi.")
+        self.set_lirik("Lirik dihapus.\n\nKlik Download untuk mencari lirik yang pas.")
 
     # ------------------------------------------------------------- album art
     def kunci_art(self):
@@ -2289,7 +2435,7 @@ class App:
                 self.segarkan_gambar()
             elif key == self.kunci_art() and token == self.art_token:
                 self.art_status = ("Tidak bisa terhubung ke internet.\n\n"
-                                   "Klik Download untuk mencoba lagi." if gagal else
+                                   "Klik Download untuk mencari lirik yang pas." if gagal else
                                    "Gambar sampul tidak ditemukan.\n\n"
                                    "Coba Insert untuk memilih gambar sendiri.")
                 self.gambar_art()
