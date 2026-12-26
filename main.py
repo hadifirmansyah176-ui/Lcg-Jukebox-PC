@@ -1185,12 +1185,12 @@ class App:
         atas.pack(fill="x")
         p = panel(atas)
         p.pack(side="left", fill="y")
-        self.lbl_time = tk.Label(p, text="0:00 / -0:00", bg=PANEL, fg=TEXT,
-                                 font=F(10, "bold"), width=12)
+        self.lbl_time = tk.Label(p, text="0:00\n-0:00\n0:00", bg=PANEL, fg=TEXT,
+                                 font=F(9, "bold"), width=6, justify="center")
         self.lbl_time.pack(padx=4, pady=2)
         self.wave = tk.Canvas(atas, height=26, bg=WAVE_BG, highlightbackground=BORDER,
                               highlightthickness=1)
-        self.wave.pack(side="left", fill="x", expand=True, padx=(5, 0))
+        self.wave.pack(side="left", fill="both", expand=True, padx=(5, 0))
 
         # baris tengah: gambar, tombol, volume
         tengah = tk.Frame(body, bg=BG)
@@ -1795,11 +1795,11 @@ class App:
                 self.selesai_lagu()
             dur = e.duration()
             pos = e.position()
-            self.lbl_time.config(text="%s / -%s" % (fmt(pos), fmt(dur - pos)))
+            self.lbl_time.config(text="%s\n-%s\n%s" % (fmt(pos), fmt(dur - pos), fmt(dur)))
             if not self.dragging and dur > 0:
                 self.seek.set(int(pos / dur * 1000))
         else:
-            self.lbl_time.config(text="0:00 / -0:00")
+            self.lbl_time.config(text="0:00\n-0:00\n0:00")
         # timer berhenti
         if self.timer_end is not None:
             sisa = self.timer_end - time.time()
