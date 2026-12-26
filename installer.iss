@@ -26,6 +26,8 @@ Name: "desktopicon"; Description: "Buat shortcut di Desktop"; GroupDescription: 
 
 [Dirs]
 Name: "{app}\Skin"; Permissions: users-modify
+Name: "{app}\Lirik"; Permissions: users-modify
+Name: "{app}\Album Art"; Permissions: users-modify
 
 [Files]
 Source: "dist\LCGJukebox.exe"; DestDir: "{app}"; Flags: ignoreversion

@@ -44,11 +44,51 @@ def folder_aplikasi():
 SKIN_DIR = os.path.join(folder_aplikasi(), "Skin")  # C:\Program Files (x86)\Jukebox-PC\Skin
 SKIN_CADANGAN = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"),
                              "Jukebox-PC", "Skin")
-LIRIK_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"),
-                         "Jukebox-PC", "lyrics")
+APPDATA_JB = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "Jukebox-PC")
+LIRIK_DIR = os.path.join(folder_aplikasi(), "Lirik")
+LIRIK_CADANGAN = os.path.join(APPDATA_JB, "lyrics")
 MERAH_MENU = "#ff3b3b"
-ART_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"),
-                       "Jukebox-PC", "art")
+ART_DIR = os.path.join(folder_aplikasi(), "Album Art")
+ART_CADANGAN = os.path.join(APPDATA_JB, "art")
+
+_FOLDER_TULIS = {}
+
+
+def folder_tulis(utama, cadangan):
+    """Folder penyimpanan di folder aplikasi (C:\\Program Files (x86)\\Jukebox-PC\\...).
+    Bila tidak bisa ditulis, dipakai folder cadangan di AppData."""
+    if utama in _FOLDER_TULIS:
+        return _FOLDER_TULIS[utama]
+    for d in (utama, cadangan):
+        try:
+            os.makedirs(d, exist_ok=True)
+            uji = os.path.join(d, ".uji")
+            with open(uji, "w") as f:
+                f.write("x")
+            os.remove(uji)
+            _FOLDER_TULIS[utama] = d
+            return d
+        except Exception:
+            continue
+    _FOLDER_TULIS[utama] = cadangan
+    return cadangan
+
+
+def berkas_data(utama, cadangan, nama):
+    """Path berkas: yang sudah ada (folder aplikasi dulu, lalu cadangan), atau lokasi tulis."""
+    for d in (utama, cadangan):
+        p = os.path.join(d, nama)
+        if os.path.exists(p):
+            return p
+    return os.path.join(folder_tulis(utama, cadangan), nama)
+
+
+def hapus_berkas_data(utama, cadangan, nama):
+    for d in (utama, cadangan):
+        try:
+            os.remove(os.path.join(d, nama))
+        except FileNotFoundError:
+            pass
 
 KUNCI = ("bg", "head", "head_fg", "panel", "text", "border", "btn", "btn_fg", "volbtn",
          "lit", "unlit", "trough", "wave_bg", "wave_fg", "thumb", "sel_bg", "sel_fg",
@@ -2025,7 +2065,7 @@ class App:
         return hashlib.md5(stem.encode("utf-8")).hexdigest()[:16]
 
     def berkas_lirik(self, key):
-        return os.path.join(LIRIK_DIR, key + ".json")
+        return berkas_data(LIRIK_DIR, LIRIK_CADANGAN, key + ".json")
 
     def toggle_lirik(self):
         self.mode_lirik = not self.mode_lirik
@@ -2182,8 +2222,8 @@ class App:
 
     def simpan_cache_lirik(self, key, data):
         try:
-            os.makedirs(LIRIK_DIR, exist_ok=True)
-            with open(self.berkas_lirik(key), "w", encoding="utf-8") as f:
+            tujuan = os.path.join(folder_tulis(LIRIK_DIR, LIRIK_CADANGAN), key + ".json")
+            with open(tujuan, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False)
         except Exception:
             pass
@@ -2327,7 +2367,7 @@ class App:
             return
         if self.lirik_key:
             try:
-                os.remove(self.berkas_lirik(self.lirik_key))
+                hapus_berkas_data(LIRIK_DIR, LIRIK_CADANGAN, self.lirik_key + ".json")
             except Exception:
                 pass
         self.set_lirik("Lirik dihapus.\n\nKlik Download untuk mencari lirik yang pas.")
@@ -2339,7 +2379,7 @@ class App:
         return None
 
     def berkas_art(self, key):
-        return os.path.join(ART_DIR, key + ".jpg")
+        return berkas_data(ART_DIR, ART_CADANGAN, key + ".jpg")
 
     def data_gambar(self, path):
         """Gambar sampul lagu: yang diunduh/disisipkan lewat aplikasi lebih dulu,
@@ -2355,8 +2395,8 @@ class App:
         try:
             im = Image.open(io.BytesIO(data)).convert("RGB")
             im.thumbnail((800, 800), Image.LANCZOS)
-            os.makedirs(ART_DIR, exist_ok=True)
-            im.save(self.berkas_art(key), "JPEG", quality=90)
+            tujuan = os.path.join(folder_tulis(ART_DIR, ART_CADANGAN), key + ".jpg")
+            im.save(tujuan, "JPEG", quality=90)
             return True
         except Exception:
             return False
@@ -2497,7 +2537,7 @@ class App:
                                        "Hapus gambar sampul yang disimpan aplikasi untuk lagu ini?"):
                 return
             try:
-                os.remove(berkas)
+                hapus_berkas_data(ART_DIR, ART_CADANGAN, key + ".jpg")
             except Exception as ex:
                 messagebox.showerror("Gagal menghapus", str(ex))
                 return
