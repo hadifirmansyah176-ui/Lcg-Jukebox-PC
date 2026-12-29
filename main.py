@@ -10,7 +10,6 @@ import urllib.parse
 import urllib.request
 import io
 import json
-import math
 import sys
 import os
 import queue
@@ -209,6 +208,7 @@ class Engine:
         self.stop = threading.Event()
         self.thread = None
         self.terakhir_pulih = 0.0
+        self.vis = None
 
     # --- pembaca (thread terpisah)
     def _baca(self, f, q, stop):
@@ -307,6 +307,7 @@ class Engine:
                 outdata[terisi:] = 0
             if terisi:
                 seg = outdata[:terisi]
+                self.vis = seg[:, 0].copy()  # untuk penampil spektrum (sebelum volume)
                 seg *= self.gain
                 if self.gain > 1.0:
                     np.tanh(seg, out=seg)  # pembatas lembut agar boost tidak pecah kasar
@@ -394,6 +395,7 @@ class Engine:
                 pass
             self.file = None
         self.cur = None
+        self.vis = None
 
 
 # ------------------------------------------------------------------ utilitas
@@ -616,6 +618,35 @@ IKON_B64 = {
         "WrZZWCcCi4vxwx6lq5ziwOO/fAWBpEdUhj4Pe7z9x23KaFXb5zf7th63QZgOTvG4zX8AuppFzco+s98AAAAASUVORK"
         "5CYII="
     ),
+    "art": (
+        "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"
+    ),
 }
 
 
@@ -674,6 +705,32 @@ def F(size, style=""):
 def panel(parent, **kw):
     return tk.Frame(parent, bg=PANEL, highlightbackground=BORDER,
                     highlightthickness=1, **kw)
+
+
+def campur(c1, c2, t):
+    """Campur dua warna hex: t=0 -> c1, t=1 -> c2."""
+    def uraikan(c):
+        h = c.lstrip("#")
+        try:
+            if len(h) == 6:
+                return [int(h[i:i + 2], 16) for i in (0, 2, 4)]
+        except ValueError:
+            pass
+        return [128, 128, 128]
+    a, b = uraikan(c1), uraikan(c2)
+    return "#%02x%02x%02x" % tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+def aksen():
+    """Warna sorotan (waktu berjalan, baris lirik aktif): tombol bila cukup kontras, jika tidak indikator."""
+    def lum(c):
+        h = c.lstrip("#")
+        try:
+            r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        except Exception:
+            return 128
+        return 0.299 * r + 0.587 * g + 0.114 * b
+    return BTN if abs(lum(BTN) - lum(PANEL)) >= 90 else LIT
 
 
 class SeekBar(tk.Canvas):
@@ -1146,6 +1203,8 @@ class App:
         self.dragging = False
         self.timer_end = None
         self.phase = 0.0
+        self.spek = np.zeros(16)
+        self.puncak = np.zeros(16)
 
         self.skin_nama = "Klasik LCG"
         self.skin = dict(SKIN_ASLI)
@@ -1199,7 +1258,7 @@ class App:
                  font=F(11, "bold")).pack(side="left", expand=True, pady=4)
         kanan_head = tk.Frame(head, bg=HEAD)
         kanan_head.place(relx=1.0, x=-4, rely=0.5, anchor="e")
-        self.ikon_art = tk.Canvas(kanan_head, width=26, height=22, bg=PANEL,
+        self.ikon_art = tk.Canvas(kanan_head, width=28, height=26, bg=HEAD,
                                   highlightthickness=0, cursor="hand2")
         self.ikon_art.pack(side="left", padx=(0, 4))
         self.ikon_art.bind("<Button-1>", lambda e: self.toggle_art())
@@ -1223,43 +1282,34 @@ class App:
         body = tk.Frame(r, bg=BG)
         body.pack(fill="both", expand=True, padx=5, pady=3)
 
-        # baris atas: waktu + gelombang
-        atas = tk.Frame(body, bg=BG)
-        atas.pack(fill="x")
-        p = panel(atas)
-        p.pack(side="left", fill="y")
-        self.lbl_time = tk.Label(p, text="0:00\n-0:00\n0:00", bg=PANEL, fg=TEXT,
-                                 font=F(9, "bold"), width=6, justify="center")
-        self.lbl_time.pack(padx=4, pady=2)
-        self.wave = tk.Canvas(atas, height=26, bg=WAVE_BG, highlightbackground=BORDER,
-                              highlightthickness=1)
-        self.wave.pack(side="left", fill="both", expand=True, padx=(5, 0))
-
-        # baris tengah: gambar, tombol, volume
-        tengah = tk.Frame(body, bg=BG)
-        tengah.pack(fill="x", pady=3)
-        self.thumb = tk.Canvas(tengah, width=62, height=62, bg=THUMB_BG,
+        # blok atas: gambar sampul, spektrum, waktu, ACAK/BOOST, volume
+        blok = tk.Frame(body, bg=BG, height=138)
+        blok.pack(fill="x", pady=3)
+        self.thumb = tk.Canvas(blok, width=100, height=84, bg=THUMB_BG,
                                highlightbackground=BORDER, highlightthickness=2)
-        self.thumb.pack(side="left")
+        self.thumb.place(x=0, y=0)
         self.cover_img = None
+        pill = panel(blok)
+        pill.place(x=0, y=88, width=134, height=21)
+        self.lbl_maju = tk.Label(pill, text="0:00", bg=PANEL, fg=aksen(), font=F(9, "bold"))
+        self.lbl_mundur = tk.Label(pill, text="-0:00", bg=PANEL, fg=TEXT, font=F(9, "bold"))
+        self.lbl_total = tk.Label(pill, text="0:00", bg=PANEL, fg=TEXT, font=F(9, "bold"))
+        for lb in (self.lbl_maju, self.lbl_mundur, self.lbl_total):
+            lb.pack(side="left", expand=True)
+        baris_ab = tk.Frame(blok, bg=BG)
+        baris_ab.place(x=0, y=113)
+        self.cv_acak, self.id_acak = self.tombol_dot(baris_ab, "ACAK", self.toggle_acak)
+        self.cv_boost, self.id_boost = self.tombol_dot(baris_ab, "BOOST", self.toggle_boost)
 
-        mid = tk.Frame(tengah, bg=BG)
-        mid.pack(side="left", expand=True)
-        self.lbl_vol = tk.Label(mid, text="50", bg=BG, fg=TEXT, font=F(11, "bold"))
-        self.lbl_vol.grid(row=0, column=0, sticky="ew")
-        self.cv_acak, self.id_acak = self.tombol_dot(mid, "ACAK", self.toggle_acak, 1)
-        self.cv_boost, self.id_boost = self.tombol_dot(mid, "BOOST", self.toggle_boost, 2)
-
-        kanan = tk.Frame(tengah, bg=BG)
-        kanan.pack(side="left")
-        self.bars = tk.Canvas(kanan, width=44, height=64, bg=BG, highlightthickness=0)
-        self.bars.pack(side="left")
-        tombol_v = tk.Frame(kanan, bg=BG)
-        tombol_v.pack(side="left", padx=(3, 0))
-        for teks, d in (("🔊", 10), ("🔉", -10)):
-            tk.Button(tombol_v, text=teks, font=F(9), bg=VOLBTN, fg=kontras(VOLBTN), relief="flat",
-                      width=3, pady=0,
-                      command=lambda d=d: self.ubah_volume(d)).pack(pady=2)
+        self.wave = tk.Canvas(blok, bg=WAVE_BG, highlightbackground=BORDER,
+                              highlightthickness=1)
+        self.wave.place(relx=1.0, x=0, y=0, anchor="ne", width=156, height=56)
+        self.lbl_vol = tk.Label(blok, text="50", bg=BG, fg=TEXT, font=F(13, "bold"))
+        self.lbl_vol.place(relx=1.0, x=-57, y=55, anchor="n")
+        self.bars = tk.Canvas(blok, width=34, height=60, bg=BG, highlightthickness=0)
+        self.bars.place(relx=1.0, x=-40, y=76, anchor="ne")
+        self.tombol_speaker(blok, 2, 10, 74)
+        self.tombol_speaker(blok, 1, -10, 106)
 
         # info lagu
         info = panel(body)
@@ -1346,31 +1396,36 @@ class App:
 
         # mode lirik (menggantikan daftar lagu saat diaktifkan)
         self.frame_lirik = tk.Frame(self.area, bg=BG)
-        hdr = tk.Frame(self.frame_lirik, bg=BG)
-        hdr.pack(fill="x", pady=(3, 1))
-        tk.Label(hdr, text="Lirik", bg=BG, fg=TEXT, font=F(8, "bold")).pack(side="left")
-        for teks, cmd, warna, fg in (
-                ("Delete", self.hapus_lirik, BTN, BTN_FG),
-                ("Save As", self.simpan_lirik, VOLBTN, kontras(VOLBTN)),
-                ("Download", self.unduh_lirik, VOLBTN, kontras(VOLBTN))):
-            tk.Button(hdr, text=teks, font=F(7, "bold"), bg=warna, fg=fg,
-                      activebackground=warna, activeforeground=fg, relief="flat",
-                      padx=5, pady=0, command=cmd).pack(side="right", padx=1)
+        tk.Label(self.frame_lirik, text="Lirik", bg=BG, fg=TEXT, font=F(8, "bold"),
+                 anchor="w").pack(fill="x", pady=(3, 1))
         kl = panel(self.frame_lirik)
         kl.pack(fill="both", expand=True)
+        bar = tk.Frame(kl, bg=PANEL)
+        bar.pack(fill="x", padx=3, pady=3)
+        merah = BTN if BTN.lower() != SEL_BG.lower() else "#c0392b"
+        for i, (teks, cmd, warna, fg) in enumerate((
+                ("Download", self.unduh_lirik, SEL_BG, SEL_FG),
+                ("Save As", self.simpan_lirik, SEL_BG, SEL_FG),
+                ("Delete", self.hapus_lirik, merah, kontras(merah)))):
+            tk.Button(bar, text=teks, font=F(8, "bold"), bg=warna, fg=fg,
+                      activebackground=warna, activeforeground=fg, relief="flat",
+                      pady=1, command=cmd).grid(row=0, column=i, sticky="ew", padx=2)
+            bar.grid_columnconfigure(i, weight=1, uniform="tb")
         sbl = GreenScroll(kl)
         sbl.pack(side="right", fill="y")
-        self.txt_lirik = tk.Text(kl, bg=PANEL, fg=TEXT, font=F(8), wrap="word",
-                                 borderwidth=0, highlightthickness=0, padx=6, pady=4,
-                                 height=3, yscrollcommand=sbl.set, state="disabled")
+        self.txt_lirik = tk.Text(kl, bg=PANEL, fg=TEXT, font=F(9), wrap="word",
+                                 borderwidth=0, highlightthickness=0, padx=6, pady=2,
+                                 spacing1=2, spacing3=2, height=3,
+                                 yscrollcommand=sbl.set, state="disabled")
         self.txt_lirik.pack(side="left", fill="both", expand=True)
         sbl.command = self.txt_lirik.yview
-        self.txt_lirik.tag_config("aktif", background=SEL_BG, foreground=SEL_FG,
-                                  font=F(8, "bold"))
+        self.txt_lirik.tag_config("tengah", justify="center")
+        self.txt_lirik.tag_config("lalu", foreground=campur(TEXT, PANEL, 0.55))
+        self.txt_lirik.tag_config("aktif", foreground=aksen(), font=F(10, "bold"))
         self.txt_lirik.bind("<MouseWheel>", self.lirik_manual_set, add="+")
         self.btn_jalan = tk.Canvas(kl, width=34, height=34, bg=PANEL,
                                    highlightthickness=0, cursor="hand2")
-        self.btn_jalan.place(relx=1.0, x=-16, y=2, anchor="ne")
+        self.btn_jalan.place(relx=1.0, x=-18, y=34, anchor="ne")
         self.btn_jalan.bind("<Button-1>", lambda e: self.toggle_jalan())
         self.gambar_btn_jalan()
         sbl.bind("<Button-1>", self.lirik_manual_set, add="+")
@@ -1395,14 +1450,28 @@ class App:
         self.cv_art.bind("<Configure>", lambda e: self.gambar_art())
         self.terapkan_mode_lirik()
 
-    def tombol_dot(self, parent, teks, cmd, baris):
+    def tombol_dot(self, parent, teks, cmd):
         b = tk.Button(parent, text=teks, bg=BTN, fg=BTN_FG, font=F(8, "bold"),
                       relief="raised", bd=2, width=6, pady=0, command=cmd)
-        b.grid(row=baris, column=0, pady=2)
+        b.pack(side="left")
         c = tk.Canvas(parent, width=14, height=14, bg=BG, highlightthickness=0)
-        c.grid(row=baris, column=1, padx=3)
+        c.pack(side="left", padx=(3, 10))
         dot = c.create_oval(2, 2, 12, 12, fill=DOT_OFF, outline=BORDER, width=1)
         return c, dot
+
+    def tombol_speaker(self, parent, gelombang, delta, y):
+        """Tombol volume bulat dengan ikon speaker."""
+        c = tk.Canvas(parent, width=32, height=32, bg=BG, highlightthickness=0,
+                      cursor="hand2")
+        c.place(relx=1.0, x=0, y=y, anchor="ne")
+        fg = kontras(VOLBTN)
+        c.create_oval(1, 1, 31, 31, fill=VOLBTN, outline="")
+        c.create_polygon(8, 13, 12, 13, 17, 9, 17, 23, 12, 19, 8, 19, fill=fg, outline=fg)
+        c.create_arc(14, 11, 22, 21, start=-55, extent=110, style="arc", outline=fg, width=2)
+        if gelombang >= 2:
+            c.create_arc(14, 7, 27, 25, start=-55, extent=110, style="arc", outline=fg, width=2)
+        c.bind("<Button-1>", lambda e: self.ubah_volume(delta))
+        return c
 
     # ------------------------------------------------------------- daftar
     def tambah_lagu(self):
@@ -1729,11 +1798,11 @@ class App:
         self.bars.delete("all")
         nyala = self.volume // 10
         for k in range(10):  # k=0 paling bawah
-            lebar = 16 + k * 2
-            y2 = 63 - k * 6
+            lebar = 14 + k * 2
+            y2 = 59 - k * 6
             y1 = y2 - 4
             warna = LIT if k < nyala else UNLIT
-            self.bars.create_rectangle(44 - lebar, y1, 44, y2, fill=warna, outline="")
+            self.bars.create_rectangle(0, y1, lebar, y2, fill=warna, outline="")
 
     # --------------------------------------------------------------- timer
     def set_timer(self, menit):
@@ -1773,7 +1842,7 @@ class App:
     def logo_kecil(self):
         if getattr(self, "_logo_kecil", None) is None:
             try:
-                im = Image.open(resource("icon.png")).convert("RGB").resize((56, 56), Image.LANCZOS)
+                im = Image.open(resource("icon.png")).convert("RGB").resize((72, 72), Image.LANCZOS)
                 self._logo_kecil = ImageTk.PhotoImage(im)
             except Exception:
                 self._logo_kecil = False
@@ -1789,34 +1858,55 @@ class App:
         if data:
             try:
                 im = Image.open(io.BytesIO(data)).convert("RGB")
-                im.thumbnail((58, 58), Image.LANCZOS)
+                im.thumbnail((94, 78), Image.LANCZOS)
                 self.cover_img = ImageTk.PhotoImage(im)
-                c.create_image(31, 31, image=self.cover_img)
+                c.create_image(51, 43, image=self.cover_img)
                 return
             except Exception:
                 pass
         logo = self.logo_kecil()
         if logo:
-            c.create_image(31, 31, image=logo)
+            c.create_image(51, 43, image=logo)
         else:
-            c.create_text(31, 31, text="♪", fill="white", font=F(26))
+            c.create_text(51, 43, text="♪", fill="white", font=F(30))
 
     def gambar_gelombang(self):
+        """Penampil spektrum (equalizer) dari suara yang sedang diputar."""
         c = self.wave
         c.delete("all")
-        w = max(c.winfo_width(), 50)
-        h = max(c.winfo_height(), 20)
-        mid = h / 2
-        aktif = self.eng.file is not None and not self.eng.paused
-        amp = min(1.0, self.eng.level * 6) * (h / 2 - 4) if aktif else 0
-        self.phase += 0.35
-        pts = []
-        for x in range(0, w, 4):
-            y = mid + math.sin(x / 14.0 + self.phase) * (2 + amp) if aktif \
-                else mid + math.sin(x / 14.0) * 2
-            pts += [x, y]
-        if len(pts) >= 4:
-            c.create_line(*pts, fill=WAVE_FG, width=2, smooth=True)
+        w, h = c.winfo_width(), c.winfo_height()
+        if w < 30 or h < 20:
+            return
+        n, baris = 16, 10
+        e = self.eng
+        v = e.vis if (e.file is not None and not e.paused) else None
+        tinggi = np.zeros(n)
+        if v is not None and len(v) >= 256:
+            x = np.asarray(v[-2048:], dtype=np.float32)
+            x = x * np.hanning(len(x))
+            mag = np.abs(np.fft.rfft(x)) / (len(x) / 4.0)
+            freq = np.fft.rfftfreq(len(x), 1.0 / e.sr)
+            tepi = np.geomspace(40, min(14000, e.sr / 2 - 100), n + 1)
+            for i in range(n):
+                m = (freq >= tepi[i]) & (freq < tepi[i + 1])
+                if m.any():
+                    db = 20 * np.log10(mag[m].max() + 1e-6)
+                    tinggi[i] = min(max((db + 60) / 50.0, 0.0), 1.0)
+        self.spek = np.maximum(tinggi, self.spek - 0.07)
+        self.puncak = np.maximum(self.spek, self.puncak - 0.02)
+        lebar = (w - 8) / n
+        tb = (h - 6) / baris
+        for i in range(n):
+            x0 = 4 + i * lebar
+            for r in range(int(self.spek[i] * baris + 0.5)):
+                y1 = h - 3 - r * tb
+                c.create_rectangle(x0 + 1, y1 - tb + 1, x0 + lebar - 1, y1,
+                                   fill=campur(WAVE_FG, BTN, r / (baris - 1)), outline="")
+            p = int(self.puncak[i] * baris + 0.5)
+            if p > int(self.spek[i] * baris + 0.5) and p > 0:
+                y1 = h - 3 - (p - 1) * tb
+                c.create_rectangle(x0 + 1, y1 - tb + 1, x0 + lebar - 1, y1,
+                                   fill=WAVE_FG, outline="")
 
     def tick(self):
         try:
@@ -1825,6 +1915,11 @@ class App:
             catat()
         finally:
             self.root.after(60, self.tick)
+
+    def set_waktu(self, maju, mundur, total):
+        self.lbl_maju.config(text=maju)
+        self.lbl_mundur.config(text=mundur)
+        self.lbl_total.config(text=total)
 
     def tick_isi(self):
         self.proses_lirik_q()
@@ -1838,11 +1933,11 @@ class App:
                 self.selesai_lagu()
             dur = e.duration()
             pos = e.position()
-            self.lbl_time.config(text="%s\n-%s\n%s" % (fmt(pos), fmt(dur - pos), fmt(dur)))
+            self.set_waktu(fmt(pos), "-" + fmt(dur - pos), fmt(dur))
             if not self.dragging and dur > 0:
                 self.seek.set(int(pos / dur * 1000))
         else:
-            self.lbl_time.config(text="0:00\n-0:00\n0:00")
+            self.set_waktu("0:00", "-0:00", "0:00")
         # timer berhenti
         if self.timer_end is not None:
             sisa = self.timer_end - time.time()
@@ -2096,6 +2191,7 @@ class App:
         t.config(state="normal")
         t.delete("1.0", "end")
         t.insert("1.0", teks)
+        t.tag_add("tengah", "1.0", "end")
         t.config(state="disabled")
         t.yview_moveto(0)
         self.lirik_aktif = -2
@@ -2203,9 +2299,11 @@ class App:
             if i != self.lirik_aktif:
                 self.lirik_aktif = i
                 t.tag_remove("aktif", "1.0", "end")
+                t.tag_remove("lalu", "1.0", "end")
                 if i >= 0:
                     ln = self.lirik_nomor[i]
                     t.tag_add("aktif", "%d.0" % ln, "%d.end" % ln)
+                    t.tag_add("lalu", "1.0", "%d.0" % ln)
             if boleh_gulir and i != self.lirik_scroll_untuk:
                 self.lirik_scroll_untuk = i
                 if i >= 0:
@@ -2552,14 +2650,9 @@ class App:
 
     def warna_ikon_art(self):
         c = self.ikon_art
-        aktif = self.mode_art
-        bg = SEL_BG if aktif else PANEL
-        fg = SEL_FG if aktif else TEXT
-        c.config(bg=bg)
+        c.config(bg=LIT if self.mode_art else HEAD)  # bingkai saat album art aktif
         c.delete("all")
-        c.create_rectangle(4, 4, 22, 19, outline=fg, width=2)          # bingkai foto
-        c.create_oval(15, 7, 19, 11, outline=fg, width=1)                # matahari
-        c.create_polygon(6, 17, 11, 10, 15, 15, 17, 13, 20, 17, fill=fg, outline=fg)  # gunung
+        c.create_image(14, 13, image=self.ikon["art"])
 
     def warna_ikon_lirik(self):
         c = self.ikon_lirik
@@ -2636,6 +2729,7 @@ class App:
         self.lirik_scroll_untuk = -2
         if not self.lirik_jalan:
             self.txt_lirik.tag_remove("aktif", "1.0", "end")
+            self.txt_lirik.tag_remove("lalu", "1.0", "end")
         self.simpan_config()
 
     # ----------------------------------------- simpan gambar ke file lagu
