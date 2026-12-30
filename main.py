@@ -19,6 +19,7 @@ import threading
 import time
 import traceback
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import colorchooser, filedialog, messagebox, simpledialog
 
 import numpy as np
@@ -47,6 +48,7 @@ APPDATA_JB = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), 
 LIRIK_DIR = os.path.join(folder_aplikasi(), "Lirik")
 LIRIK_CADANGAN = os.path.join(APPDATA_JB, "lyrics")
 MERAH_MENU = "#ff3b3b"
+KUNCI_TRANSPARAN = "#010203"  # warna 'tembus pandang' untuk sudut menu popup (Windows)
 ART_DIR = os.path.join(folder_aplikasi(), "Album Art")
 ART_CADANGAN = os.path.join(APPDATA_JB, "art")
 
@@ -703,8 +705,7 @@ def F(size, style=""):
 
 
 def panel(parent, **kw):
-    return tk.Frame(parent, bg=PANEL, highlightbackground=BORDER,
-                    highlightthickness=1, **kw)
+    return PanelBulat(parent, **kw)
 
 
 def campur(c1, c2, t):
@@ -731,6 +732,75 @@ def aksen():
             return 128
         return 0.299 * r + 0.587 * g + 0.114 * b
     return BTN if abs(lum(BTN) - lum(PANEL)) >= 90 else LIT
+
+
+def kotak_bulat(x1, y1, x2, y2, r):
+    """Titik-titik poligon kotak bersudut bundar (dipakai dengan smooth=True)."""
+    return [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2, x2 - r, y2,
+            x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
+
+
+class PanelBulat(tk.Canvas):
+    """Kotak berlatar panel dengan sudut agak bundar. Isi kotak ditaruh di self.isi."""
+
+    def __init__(self, parent, radius=7, pad=3, luar=None):
+        try:
+            luar = luar or parent.cget("bg")
+        except Exception:
+            luar = BG
+        super().__init__(parent, bg=luar, highlightthickness=0, bd=0)
+        self.r = radius
+        self.isi = tk.Frame(self, bg=PANEL)
+        self.isi.pack(fill="both", expand=True, padx=pad, pady=pad)
+        self.bind("<Configure>", self.gambar_latar)
+
+    def gambar_latar(self, _e=None):
+        self.delete("latar")
+        w, h = self.winfo_width(), self.winfo_height()
+        if w < 8 or h < 8:
+            return
+        self.create_polygon(kotak_bulat(1, 1, w - 2, h - 2, self.r), smooth=True,
+                            fill=PANEL, outline=BORDER, width=1, tags="latar")
+        self.tag_lower("latar")
+
+
+class TombolBulat(tk.Canvas):
+    """Tombol berbentuk kotak bersudut bundar."""
+
+    def __init__(self, parent, text, command, bg, fg, font, tinggi=22, lebar=None,
+                 radius=7, padx=10):
+        try:
+            luar = parent.cget("bg")
+        except Exception:
+            luar = BG
+        w = lebar or (tkfont.Font(font=font).measure(text) + 2 * padx)
+        super().__init__(parent, width=w, height=tinggi, bg=luar, highlightthickness=0,
+                         bd=0, cursor="hand2")
+        self.teks, self.cmd, self.bgc, self.fgc, self.fnt, self.r = text, command, bg, fg, font, radius
+        self.tekan = False
+        self.bind("<Configure>", lambda e: self.gambar())
+        self.bind("<ButtonPress-1>", self.saat_tekan)
+        self.bind("<ButtonRelease-1>", self.saat_lepas)
+
+    def gambar(self):
+        self.delete("all")
+        w, h = self.winfo_width(), self.winfo_height()
+        if w < 6 or h < 6:
+            return
+        warna = campur(self.bgc, "#000000", 0.18) if self.tekan else self.bgc
+        self.create_polygon(kotak_bulat(0, 0, w - 1, h - 1, self.r), smooth=True,
+                            fill=warna, outline=campur(self.bgc, "#000000", 0.35))
+        self.create_text(w / 2, h / 2, text=self.teks, fill=self.fgc, font=self.fnt)
+
+    def saat_tekan(self, _e):
+        self.tekan = True
+        self.gambar()
+
+    def saat_lepas(self, e):
+        self.tekan = False
+        self.gambar()
+        if 0 <= e.x <= self.winfo_width() and 0 <= e.y <= self.winfo_height():
+            self.cmd()
 
 
 class SeekBar(tk.Canvas):
@@ -760,17 +830,17 @@ class SeekBar(tk.Canvas):
         self.delete("all")
         w, h = self.winfo_width(), self.winfo_height()
         cy = h // 2
-        self.create_rectangle(self.PAD, cy - 3, w - self.PAD, cy + 3,
-                              fill=TROUGH, outline="")
+        self.create_line(self.PAD, cy, w - self.PAD, cy, fill=TROUGH, width=6, capstyle="round")
         x = self.PAD + (w - 2 * self.PAD) * self.value / 1000
-        self.create_rectangle(x - 7, cy - 8, x + 7, cy + 8, fill=LIT, outline="")
+        self.create_polygon(kotak_bulat(x - 7, cy - 8, x + 7, cy + 8, 5), smooth=True,
+                            fill=LIT, outline=LIT)
 
 
 class GreenScroll(tk.Canvas):
     """Scrollbar vertikal dengan gagang berwarna hijau."""
 
     def __init__(self, parent):
-        super().__init__(parent, width=12, bg=TROUGH, highlightthickness=0)
+        super().__init__(parent, width=12, bg=PANEL, highlightthickness=0)
         self.command = None
         self.first, self.last = 0.0, 1.0
         self.offset = 0.0
@@ -787,9 +857,10 @@ class GreenScroll(tk.Canvas):
         if self.last - self.first >= 1.0:
             return
         h, w = self.winfo_height(), self.winfo_width()
+        self.create_line(w / 2, 4, w / 2, h - 4, fill=TROUGH, width=w - 4, capstyle="round")
         y1 = self.first * h
         y2 = max(self.last * h, y1 + 20)
-        self.create_rectangle(1, y1, w - 1, y2, fill=LIT, outline="")
+        self.create_line(w / 2, y1 + 4, w / 2, y2 - 4, fill=LIT, width=w - 2, capstyle="round")
 
     def klik(self, e):
         h = max(self.winfo_height(), 1)
@@ -990,7 +1061,8 @@ class PopMenu(tk.Toplevel):
     musik), mengikuti warna skin, dan sub-menu (tanda ▸) terbuka otomatis ke
     samping saat kursor mouse diarahkan ke sana."""
 
-    def __init__(self, app, items, x, y, bawah=True, kanan=False, induk=None, kiri_x=None):
+    def __init__(self, app, items, x, y, bawah=True, kanan=False, induk=None, kiri_x=None,
+                 saat_tutup=None):
         super().__init__(induk if induk is not None else app.root)
         self.app = app
         self.items = items
@@ -1000,14 +1072,29 @@ class PopMenu(tk.Toplevel):
         self.anak_sumber = None
         self.anak_warnai = None
         self.jadwal = None
+        self.saat_tutup = saat_tutup
         self.overrideredirect(True)
-        self.configure(bg=BORDER)
+        self.bulat = False
+        if sys.platform.startswith("win"):
+            try:
+                self.configure(bg=KUNCI_TRANSPARAN)
+                self.attributes("-transparentcolor", KUNCI_TRANSPARAN)
+                self.bulat = True
+            except tk.TclError:
+                self.bulat = False
         try:
             self.attributes("-topmost", True)
         except Exception:
             pass
-        self.isi_frame = tk.Frame(self, bg=PANEL)
-        self.isi_frame.pack(padx=1, pady=1)
+        if self.bulat:
+            self.kanvas = tk.Canvas(self, bg=KUNCI_TRANSPARAN, highlightthickness=0, bd=0)
+            self.kanvas.pack()
+            self.isi_frame = tk.Frame(self.kanvas, bg=PANEL)
+            self.kanvas.create_window(5, 5, window=self.isi_frame, anchor="nw")
+        else:
+            self.configure(bg=BORDER)
+            self.isi_frame = tk.Frame(self, bg=PANEL)
+            self.isi_frame.pack(padx=1, pady=1)
         self.bind("<Escape>", lambda e: self.akar().tutup())
         self.bind("<Enter>", self.batal_induk)
         if induk is None:
@@ -1129,6 +1216,15 @@ class PopMenu(tk.Toplevel):
 
     def letak(self):
         self.update_idletasks()
+        if self.bulat:
+            w = self.isi_frame.winfo_reqwidth() + 10
+            h = self.isi_frame.winfo_reqheight() + 10
+            self.kanvas.config(width=w, height=h)
+            self.kanvas.delete("latar")
+            self.kanvas.create_polygon(kotak_bulat(1, 1, w - 2, h - 2, 10), smooth=True,
+                                       fill=PANEL, outline=BORDER, width=1, tags="latar")
+            self.kanvas.tag_lower("latar")
+            self.update_idletasks()
         w, h = self.winfo_reqwidth(), self.winfo_reqheight()
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         x = self.x - (w if self.kanan else 0)
@@ -1168,6 +1264,12 @@ class PopMenu(tk.Toplevel):
                 pass
             if self.app.popup is self:
                 self.app.popup = None
+            cb, self.saat_tutup = self.saat_tutup, None
+            if cb is not None:
+                try:
+                    cb()
+                except Exception:
+                    pass
         elif self.induk.anak is self:
             self.induk.anak = None
         try:
@@ -1280,20 +1382,19 @@ class App:
         self.gambar_ikon_skin()
 
         body = tk.Frame(r, bg=BG)
-        body.pack(fill="both", expand=True, padx=5, pady=3)
+        body.pack(fill="both", expand=True, padx=5, pady=(1, 3))
 
         # blok atas: gambar sampul, spektrum, waktu, ACAK/BOOST, volume
         blok = tk.Frame(body, bg=BG, height=138)
-        blok.pack(fill="x", pady=3)
-        self.thumb = tk.Canvas(blok, width=100, height=84, bg=THUMB_BG,
-                               highlightbackground=BORDER, highlightthickness=2)
+        blok.pack(fill="x", pady=(0, 3))
+        self.thumb = tk.Canvas(blok, width=100, height=76, bg=BG, highlightthickness=0)
         self.thumb.place(x=0, y=0)
         self.cover_img = None
         pill = panel(blok)
-        pill.place(x=0, y=88, width=134, height=21)
-        self.lbl_maju = tk.Label(pill, text="0:00", bg=PANEL, fg=aksen(), font=F(9, "bold"))
-        self.lbl_mundur = tk.Label(pill, text="-0:00", bg=PANEL, fg=TEXT, font=F(9, "bold"))
-        self.lbl_total = tk.Label(pill, text="0:00", bg=PANEL, fg=TEXT, font=F(9, "bold"))
+        pill.place(x=0, y=86, width=134, height=23)
+        self.lbl_maju = tk.Label(pill.isi, text="0:00", bg=PANEL, fg=aksen(), font=F(9, "bold"))
+        self.lbl_mundur = tk.Label(pill.isi, text="-0:00", bg=PANEL, fg=TEXT, font=F(9, "bold"))
+        self.lbl_total = tk.Label(pill.isi, text="0:00", bg=PANEL, fg=TEXT, font=F(9, "bold"))
         for lb in (self.lbl_maju, self.lbl_mundur, self.lbl_total):
             lb.pack(side="left", expand=True)
         baris_ab = tk.Frame(blok, bg=BG)
@@ -1301,8 +1402,7 @@ class App:
         self.cv_acak, self.id_acak = self.tombol_dot(baris_ab, "ACAK", self.toggle_acak)
         self.cv_boost, self.id_boost = self.tombol_dot(baris_ab, "BOOST", self.toggle_boost)
 
-        self.wave = tk.Canvas(blok, bg=WAVE_BG, highlightbackground=BORDER,
-                              highlightthickness=1)
+        self.wave = tk.Canvas(blok, bg=BG, highlightthickness=0)
         self.wave.place(relx=1.0, x=0, y=0, anchor="ne", width=156, height=56)
         self.lbl_vol = tk.Label(blok, text="50", bg=BG, fg=TEXT, font=F(13, "bold"))
         self.lbl_vol.place(relx=1.0, x=-57, y=55, anchor="n")
@@ -1314,13 +1414,13 @@ class App:
         # info lagu
         info = panel(body)
         info.pack(fill="x")
-        self.lbl_bitrate = tk.Label(info, text="", bg=PANEL, fg=TEXT,
+        self.lbl_bitrate = tk.Label(info.isi, text="", bg=PANEL, fg=TEXT,
                                     font=F(7), anchor="e")
         self.lbl_bitrate.pack(fill="x", padx=5)
-        self.lbl_artis = tk.Label(info, text="Artist: -", bg=PANEL, fg=TEXT,
+        self.lbl_artis = tk.Label(info.isi, text="Artist: -", bg=PANEL, fg=TEXT,
                                   font=F(8), anchor="w")
         self.lbl_artis.pack(fill="x", padx=5)
-        self.lbl_judul = tk.Label(info, text="Title: -", bg=PANEL, fg=TEXT,
+        self.lbl_judul = tk.Label(info.isi, text="Title: -", bg=PANEL, fg=TEXT,
                                   font=F(8, "bold"), anchor="w")
         self.lbl_judul.pack(fill="x", padx=5, pady=(0, 3))
 
@@ -1333,14 +1433,14 @@ class App:
         # berikutnya
         nxt = panel(body)
         nxt.pack(fill="x")
-        baris = tk.Frame(nxt, bg=PANEL)
+        baris = tk.Frame(nxt.isi, bg=PANEL)
         baris.pack(fill="x", padx=5, pady=(2, 0))
         tk.Label(baris, text="Next:", bg=PANEL, fg=TEXT,
                  font=F(8, "italic")).pack(side="left")
         self.lbl_track = tk.Label(baris, text="Track: 0/0", bg=PANEL, fg=TEXT,
                                   font=F(8))
         self.lbl_track.pack(side="right")
-        self.lbl_next = tk.Label(nxt, text="-", bg=PANEL, fg=TEXT,
+        self.lbl_next = tk.Label(nxt.isi, text="-", bg=PANEL, fg=TEXT,
                                  font=F(8, "bold"), anchor="w")
         self.lbl_next.pack(fill="x", padx=5, pady=(0, 3))
 
@@ -1377,20 +1477,15 @@ class App:
         self.lbl_daftar.pack(fill="x", pady=(3, 1))
         kotak = panel(self.frame_daftar)
         kotak.pack(fill="both", expand=True)
-        sb = GreenScroll(kotak)
+        sb = GreenScroll(kotak.isi)
         sb.pack(side="right", fill="y")
-        self.listbox = tk.Listbox(kotak, bg=PANEL, fg=TEXT, font=F(8), height=3,
+        self.listbox = tk.Listbox(kotak.isi, bg=PANEL, fg=TEXT, font=F(8), height=3,
                                   selectbackground=SEL_BG, selectforeground=SEL_FG,
                                   activestyle="none", borderwidth=0,
                                   highlightthickness=0, yscrollcommand=sb.set)
         self.listbox.pack(side="left", fill="both", expand=True)
         sb.command = self.listbox.yview
         self.listbox.bind("<Double-Button-1>", self.klik_ganda)
-        self.menu_lagu = tk.Menu(self.root, tearoff=0)
-        self.menu_lagu.add_command(label="Hapus lagu permanen (file asli ikut terhapus)",
-                                   command=self.hapus_lagu)
-        self.menu_lagu.add_command(label="Ganti nama judul lagu", command=self.ganti_nama)
-        self.menu_lagu.add_command(label="Cari lokasi lagu", command=self.cari_lokasi)
         self.menu_idx = -1
         self.listbox.bind("<Button-3>", self.klik_kanan)
 
@@ -1400,20 +1495,19 @@ class App:
                  anchor="w").pack(fill="x", pady=(3, 1))
         kl = panel(self.frame_lirik)
         kl.pack(fill="both", expand=True)
-        bar = tk.Frame(kl, bg=PANEL)
+        bar = tk.Frame(kl.isi, bg=PANEL)
         bar.pack(fill="x", padx=3, pady=3)
         merah = BTN if BTN.lower() != SEL_BG.lower() else "#c0392b"
         for i, (teks, cmd, warna, fg) in enumerate((
                 ("Download", self.unduh_lirik, SEL_BG, SEL_FG),
                 ("Save As", self.simpan_lirik, SEL_BG, SEL_FG),
                 ("Delete", self.hapus_lirik, merah, kontras(merah)))):
-            tk.Button(bar, text=teks, font=F(8, "bold"), bg=warna, fg=fg,
-                      activebackground=warna, activeforeground=fg, relief="flat",
-                      pady=1, command=cmd).grid(row=0, column=i, sticky="ew", padx=2)
+            TombolBulat(bar, teks, cmd, warna, fg, F(8, "bold"),
+                        tinggi=22).grid(row=0, column=i, sticky="ew", padx=2)
             bar.grid_columnconfigure(i, weight=1, uniform="tb")
-        sbl = GreenScroll(kl)
+        sbl = GreenScroll(kl.isi)
         sbl.pack(side="right", fill="y")
-        self.txt_lirik = tk.Text(kl, bg=PANEL, fg=TEXT, font=F(9), wrap="word",
+        self.txt_lirik = tk.Text(kl.isi, bg=PANEL, fg=TEXT, font=F(9), wrap="word",
                                  borderwidth=0, highlightthickness=0, padx=6, pady=2,
                                  spacing1=2, spacing3=2, height=3,
                                  yscrollcommand=sbl.set, state="disabled")
@@ -1423,7 +1517,7 @@ class App:
         self.txt_lirik.tag_config("lalu", foreground=campur(TEXT, PANEL, 0.55))
         self.txt_lirik.tag_config("aktif", foreground=aksen(), font=F(10, "bold"))
         self.txt_lirik.bind("<MouseWheel>", self.lirik_manual_set, add="+")
-        self.btn_jalan = tk.Canvas(kl, width=34, height=34, bg=PANEL,
+        self.btn_jalan = tk.Canvas(kl.isi, width=34, height=34, bg=PANEL,
                                    highlightthickness=0, cursor="hand2")
         self.btn_jalan.place(relx=1.0, x=-18, y=34, anchor="ne")
         self.btn_jalan.bind("<Button-1>", lambda e: self.toggle_jalan())
@@ -1440,19 +1534,17 @@ class App:
                 ("Save", self.simpan_art_ke_file, VOLBTN, kontras(VOLBTN)),
                 ("Insert", self.sisip_art, VOLBTN, kontras(VOLBTN)),
                 ("Download", self.unduh_art, VOLBTN, kontras(VOLBTN))):
-            tk.Button(hdr2, text=teks, font=F(7, "bold"), bg=warna, fg=fg,
-                      activebackground=warna, activeforeground=fg, relief="flat",
-                      padx=3, pady=0, command=cmd).pack(side="right", padx=1)
+            TombolBulat(hdr2, teks, cmd, warna, fg, F(7, "bold"), tinggi=19,
+                        padx=6, radius=6).pack(side="right", padx=1)
         kp = panel(self.frame_art)
         kp.pack(fill="both", expand=True)
-        self.cv_art = tk.Canvas(kp, bg=PANEL, highlightthickness=0, height=60)
+        self.cv_art = tk.Canvas(kp.isi, bg=PANEL, highlightthickness=0, height=60)
         self.cv_art.pack(fill="both", expand=True)
         self.cv_art.bind("<Configure>", lambda e: self.gambar_art())
         self.terapkan_mode_lirik()
 
     def tombol_dot(self, parent, teks, cmd):
-        b = tk.Button(parent, text=teks, bg=BTN, fg=BTN_FG, font=F(8, "bold"),
-                      relief="raised", bd=2, width=6, pady=0, command=cmd)
+        b = TombolBulat(parent, teks, cmd, BTN, BTN_FG, F(8, "bold"), tinggi=22, lebar=58)
         b.pack(side="left")
         c = tk.Canvas(parent, width=14, height=14, bg=BG, highlightthickness=0)
         c.pack(side="left", padx=(3, 10))
@@ -1494,61 +1586,117 @@ class App:
     def cari_semua(self):
         if not messagebox.askyesno(
                 "Cari semua lagu",
-                "Cari semua file MP3 di seluruh drive komputer ini?\n"
-                "Proses bisa memakan waktu beberapa menit."):
+                "Cari semua file MP3 di drive komputer ini (hard disk dan flashdisk)?\n\n"
+                "Folder sistem dan folder pemrograman dilewati. Anda bisa menekan Berhenti "
+                "kapan saja, lagu yang sudah ditemukan tetap ditambahkan."):
             return
         self.scan_hasil = []
         self.scan_batal = False
+        self.scan_user = False
         self.scan_selesai = False
         self.scan_dir = ""
+        self.scan_folder = 0
+        self.scan_mulai = time.time()
         dlg = tk.Toplevel(self.root)
         dlg.title("Mencari lagu…")
         dlg.configure(bg=BG)
         dlg.transient(self.root)
         dlg.resizable(False, False)
-        dlg.protocol("WM_DELETE_WINDOW", lambda: setattr(self, "scan_batal", True))
+        dlg.protocol("WM_DELETE_WINDOW", self.hentikan_scan)
         lbl = tk.Label(dlg, text="Ditemukan: 0 lagu", bg=BG, fg=TEXT, font=F(10, "bold"))
         lbl.pack(padx=14, pady=(12, 2))
         lbl2 = tk.Label(dlg, text="", bg=BG, fg=TEXT, font=F(8), width=44, anchor="w")
         lbl2.pack(padx=14)
-        tk.Button(dlg, text="Batal", bg=BTN, fg=BTN_FG, font=F(9, "bold"),
-                  command=lambda: setattr(self, "scan_batal", True)
-                  ).pack(pady=10)
+        lbl3 = tk.Label(dlg, text="", bg=BG, fg=TEXT, font=F(8, "bold"), anchor="w")
+        lbl3.pack(padx=14, pady=(2, 0), anchor="w")
+        TombolBulat(dlg, "Berhenti", self.hentikan_scan, BTN, BTN_FG,
+                    F(9, "bold"), tinggi=26, lebar=90).pack(pady=10)
         x = self.root.winfo_rootx() + 10
         y = self.root.winfo_rooty() + 120
         dlg.geometry("+%d+%d" % (x, y))
         threading.Thread(target=self._scan_mp3, daemon=True).start()
-        self.cek_scan(dlg, lbl, lbl2)
+        self.cek_scan(dlg, lbl, lbl2, lbl3)
+
+    def hentikan_scan(self):
+        self.scan_user = True
+        self.scan_batal = True
+
+    def _drive_dipindai(self):
+        """Hanya hard disk dan flashdisk; drive jaringan, CD/DVD, dan disket dilewati
+        karena bisa membuat pencarian macet."""
+        hasil = []
+        try:
+            import ctypes
+            tipe = ctypes.windll.kernel32.GetDriveTypeW
+            for h in "CDEFGHIJKLMNOPQRSTUVWXYZ":
+                d = h + ":\\"
+                if tipe(d) in (2, 3):  # 2 = removable (USB), 3 = hard disk
+                    hasil.append(d)
+        except Exception:
+            hasil = [h + ":\\" for h in "CDEFGHIJKLMNOPQRSTUVWXYZ"
+                     if os.path.exists(h + ":\\")]
+        return hasil
 
     def _scan_mp3(self):
         lewati = {"windows", "program files", "program files (x86)", "programdata",
-                  "appdata", "$recycle.bin", "system volume information"}
-        drives = ["%s:\\" % h for h in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-                  if os.path.exists("%s:\\" % h)]
+                  "appdata", "system volume information", "node_modules", "build",
+                  "gradle", "venv", "site-packages", "__pycache__", "cache", "temp"}
+        rumah = os.path.expanduser("~")
+        awal = [os.path.join(rumah, n) for n in ("Music", "Musik", "Downloads", "Desktop", "Documents")]
+        akar = [d for d in awal if os.path.isdir(d)] + self._drive_dipindai()
+        dilihat = set()
         try:
-            for d in drives:
-                for folder, dirs, files in os.walk(d):
+            for a in akar:
+                tumpukan = [a]
+                while tumpukan:
                     if self.scan_batal:
                         return
-                    dirs[:] = [x for x in dirs if x.lower() not in lewati]
+                    folder = tumpukan.pop()
+                    kunci = os.path.normcase(os.path.normpath(folder))
+                    if kunci in dilihat:
+                        continue
+                    dilihat.add(kunci)
                     self.scan_dir = folder
-                    for n in files:
-                        if n.lower().endswith(".mp3"):
-                            self.scan_hasil.append(os.path.join(folder, n))
+                    self.scan_folder += 1
+                    try:
+                        with os.scandir(folder) as it:
+                            for ent in it:
+                                if self.scan_batal:
+                                    return
+                                try:
+                                    if ent.is_dir(follow_symlinks=False):
+                                        nama = ent.name.lower()
+                                        if nama in lewati or nama.startswith((".", "$")):
+                                            continue
+                                        attr = getattr(ent.stat(follow_symlinks=False),
+                                                       "st_file_attributes", 0)
+                                        if attr & 0x400:  # junction/reparse point: bisa berputar
+                                            continue
+                                        tumpukan.append(ent.path)
+                                    elif ent.name.lower().endswith(".mp3"):
+                                        self.scan_hasil.append(ent.path)
+                                except OSError:
+                                    continue
+                    except OSError:
+                        continue
         finally:
             self.scan_selesai = True
 
-    def cek_scan(self, dlg, lbl, lbl2):
+    def cek_scan(self, dlg, lbl, lbl2, lbl3):
         lbl.config(text="Ditemukan: %d lagu" % len(self.scan_hasil))
         lbl2.config(text=potong(self.scan_dir, 48))
+        lbl3.config(text="%d folder diperiksa  ·  %s" % (
+            self.scan_folder, fmt(time.time() - self.scan_mulai)))
         if self.scan_selesai or self.scan_batal:
+            dihentikan = self.scan_user
             self.scan_batal = True  # hentikan thread jika masih jalan
             dlg.destroy()
             jumlah = len(self.scan_hasil)
             self.tambah(list(self.scan_hasil))
-            messagebox.showinfo("Selesai", "%d file MP3 ditemukan dan ditambahkan ke daftar." % jumlah)
+            messagebox.showinfo("Selesai", ("Pencarian dihentikan.\n" if dihentikan else "")
+                                + "%d file MP3 ditemukan dan ditambahkan ke daftar." % jumlah)
             return
-        self.root.after(200, self.cek_scan, dlg, lbl, lbl2)
+        self.root.after(200, self.cek_scan, dlg, lbl, lbl2, lbl3)
 
     def tambah(self, files):
         ada = set(self.playlist)
@@ -1603,11 +1751,14 @@ class App:
         self.menu_idx = i
         self.listbox.selection_clear(0, "end")
         self.listbox.selection_set(i)
-        try:
-            self.menu_lagu.tk_popup(e.x_root, e.y_root)
-        finally:
-            self.menu_lagu.grab_release()
-            self.pulihkan_pilihan()
+        if self.popup is not None:
+            self.popup.tutup()
+        items = [("Hapus lagu permanen (file asli ikut terhapus)", self.hapus_lagu,
+                  {"fg": MERAH_MENU}),
+                 ("Ganti nama judul lagu", self.ganti_nama),
+                 ("Cari lokasi lagu", self.cari_lokasi)]
+        self.popup = PopMenu(self, items, e.x_root, e.y_root, bawah=False,
+                             saat_tutup=self.pulihkan_pilihan)
 
     def pulihkan_pilihan(self):
         self.listbox.selection_clear(0, "end")
@@ -1842,7 +1993,7 @@ class App:
     def logo_kecil(self):
         if getattr(self, "_logo_kecil", None) is None:
             try:
-                im = Image.open(resource("icon.png")).convert("RGB").resize((72, 72), Image.LANCZOS)
+                im = Image.open(resource("icon.png")).convert("RGB").resize((62, 62), Image.LANCZOS)
                 self._logo_kecil = ImageTk.PhotoImage(im)
             except Exception:
                 self._logo_kecil = False
@@ -1852,23 +2003,25 @@ class App:
         c = self.thumb
         c.delete("all")
         self.cover_img = None
+        c.create_polygon(kotak_bulat(1, 1, 98, 74, 10), smooth=True, fill=THUMB_BG,
+                         outline=BORDER, width=2)
         data = None
         if 0 <= self.idx < len(self.playlist):
             data = self.data_gambar(self.playlist[self.idx])
         if data:
             try:
                 im = Image.open(io.BytesIO(data)).convert("RGB")
-                im.thumbnail((94, 78), Image.LANCZOS)
+                im.thumbnail((88, 64), Image.LANCZOS)
                 self.cover_img = ImageTk.PhotoImage(im)
-                c.create_image(51, 43, image=self.cover_img)
+                c.create_image(50, 38, image=self.cover_img)
                 return
             except Exception:
                 pass
         logo = self.logo_kecil()
         if logo:
-            c.create_image(51, 43, image=logo)
+            c.create_image(50, 38, image=logo)
         else:
-            c.create_text(51, 43, text="♪", fill="white", font=F(30))
+            c.create_text(50, 38, text="♪", fill="white", font=F(30))
 
     def gambar_gelombang(self):
         """Penampil spektrum (equalizer) dari suara yang sedang diputar."""
@@ -1877,6 +2030,8 @@ class App:
         w, h = c.winfo_width(), c.winfo_height()
         if w < 30 or h < 20:
             return
+        c.create_polygon(kotak_bulat(1, 1, w - 2, h - 2, 9), smooth=True, fill=WAVE_BG,
+                         outline=BORDER, width=1)
         n, baris = 16, 10
         e = self.eng
         v = e.vis if (e.file is not None and not e.paused) else None
@@ -2092,15 +2247,16 @@ class App:
             c = colorchooser.askcolor(color=kerja[k], parent=dlg, title="Pilih warna")
             if c and c[1]:
                 kerja[k] = c[1]
-                swatch[k].config(bg=c[1], activebackground=c[1])
+                swatch[k].bgc = c[1]
+                swatch[k].gambar()
 
         baris = (("Latar", "bg"), ("Bilah atas/bawah", "head"), ("Panel", "panel"),
                  ("Teks", "text"), ("Tombol", "btn"), ("Indikator/bar", "lit"))
         for i, (lbl, k) in enumerate(baris):
             tk.Label(dlg, text=lbl, bg=BG, fg=TEXT, font=F(9), anchor="w",
                      width=16).grid(row=i, column=0, padx=10, pady=3)
-            b = tk.Button(dlg, width=8, bg=kerja[k], activebackground=kerja[k],
-                          command=lambda k=k: pilih(k))
+            b = TombolBulat(dlg, "", lambda k=k: pilih(k), kerja[k], kerja[k], F(9),
+                            tinggi=22, lebar=70)
             b.grid(row=i, column=1, padx=10)
             swatch[k] = b
 
@@ -2111,9 +2267,10 @@ class App:
 
         tombol = tk.Frame(dlg, bg=BG)
         tombol.grid(row=len(baris), column=0, columnspan=2, pady=10)
-        tk.Button(tombol, text="Terapkan", bg=BTN, fg=BTN_FG, font=F(9, "bold"),
-                  command=terapkan).pack(side="left", padx=4)
-        tk.Button(tombol, text="Tutup", font=F(9), command=dlg.destroy).pack(side="left", padx=4)
+        TombolBulat(tombol, "Terapkan", terapkan, BTN, BTN_FG, F(9, "bold"),
+                    tinggi=26, lebar=84).pack(side="left", padx=4)
+        TombolBulat(tombol, "Tutup", dlg.destroy, VOLBTN, kontras(VOLBTN), F(9),
+                    tinggi=26, lebar=70).pack(side="left", padx=4)
         dlg.geometry("+%d+%d" % (self.root.winfo_rootx() + 20, self.root.winfo_rooty() + 60))
 
     def simpan_skin(self):
@@ -2349,13 +2506,16 @@ class App:
         baris = tk.Frame(dlg, bg=BG)
         baris.pack(fill="x", padx=8)
         var = tk.StringVar(value=bersihkan_judul(nama).replace(" - ", " "))
-        entry = tk.Entry(baris, textvariable=var, font=F(9))
-        entry.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        kolom = PanelBulat(baris, radius=8)
+        kolom.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        entry = tk.Entry(kolom.isi, textvariable=var, font=F(9), bd=0, relief="flat",
+                         bg=PANEL, fg=TEXT, insertbackground=TEXT, highlightthickness=0)
+        entry.pack(fill="x", padx=2)
         status = tk.Label(dlg, text="", bg=BG, fg=TEXT, font=F(8), anchor="w")
         status.pack(fill="x", padx=8, pady=2)
         kotak = panel(dlg)
         kotak.pack(fill="both", expand=True, padx=8)
-        lb = tk.Listbox(kotak, bg=PANEL, fg=TEXT, font=F(8), selectbackground=SEL_BG,
+        lb = tk.Listbox(kotak.isi, bg=PANEL, fg=TEXT, font=F(8), selectbackground=SEL_BG,
                         selectforeground=SEL_FG, activestyle="none", borderwidth=0,
                         highlightthickness=0)
         lb.pack(fill="both", expand=True)
@@ -2422,14 +2582,14 @@ class App:
                 self.terapkan_mode_lirik()
             self.set_data(data)
 
-        tk.Button(baris, text="Cari", bg=VOLBTN, fg=kontras(VOLBTN), font=F(8, "bold"),
-                  relief="flat", command=cari).pack(side="left")
+        TombolBulat(baris, "Cari", cari, VOLBTN, kontras(VOLBTN), F(8, "bold"),
+                    tinggi=26, lebar=54).pack(side="left")
         tombol = tk.Frame(dlg, bg=BG)
         tombol.pack(fill="x", padx=8, pady=8)
-        tk.Button(tombol, text="Pakai", bg=BTN, fg=BTN_FG, font=F(9, "bold"), relief="flat",
-                  padx=10, command=pakai).pack(side="right", padx=(4, 0))
-        tk.Button(tombol, text="Tutup", font=F(9), relief="flat", padx=10,
-                  command=dlg.destroy).pack(side="right")
+        TombolBulat(tombol, "Pakai", pakai, BTN, BTN_FG, F(9, "bold"),
+                    tinggi=26, lebar=80).pack(side="right", padx=(4, 0))
+        TombolBulat(tombol, "Tutup", dlg.destroy, VOLBTN, kontras(VOLBTN), F(9),
+                    tinggi=26, lebar=70).pack(side="right")
         entry.bind("<Return>", cari)
         lb.bind("<Double-Button-1>", pakai)
         entry.focus_set()
@@ -2650,13 +2810,13 @@ class App:
 
     def warna_ikon_art(self):
         c = self.ikon_art
-        c.config(bg=LIT if self.mode_art else HEAD)  # bingkai saat album art aktif
+        c.config(bg=HEAD)
         c.delete("all")
         c.create_image(14, 13, image=self.ikon["art"])
 
     def warna_ikon_lirik(self):
         c = self.ikon_lirik
-        c.config(bg=LIT if self.mode_lirik else HEAD)  # bingkai hijau saat lirik aktif
+        c.config(bg=HEAD)
         c.delete("all")
         c.create_image(14, 13, image=self.ikon["lirik"])
 
@@ -2675,10 +2835,13 @@ class App:
     def tampil_notif(self, teks):
         """Notifikasi mengambang di bagian atas jendela, hilang sendiri setelah beberapa detik."""
         self.hapus_notif()
-        self.notif = tk.Label(self.root, text=teks, bg=SEL_BG, fg=SEL_FG, font=F(9, "bold"),
-                              padx=14, pady=5, highlightthickness=1,
-                              highlightbackground=SEL_FG)
-        self.notif.place(relx=0.5, y=6, anchor="n")
+        fnt = F(9, "bold")
+        w = tkfont.Font(font=fnt).measure(teks) + 30
+        self.notif = tk.Canvas(self.root, width=w, height=28, bg=HEAD, highlightthickness=0, bd=0)
+        self.notif.create_polygon(kotak_bulat(1, 1, w - 2, 26, 11), smooth=True,
+                                  fill=SEL_BG, outline=SEL_FG, width=1)
+        self.notif.create_text(w / 2, 14, text=teks, fill=SEL_FG, font=fnt)
+        self.notif.place(relx=0.5, y=3, anchor="n")
         self.notif.lift()
         self.notif_after = self.root.after(2500, self.hapus_notif)
 
