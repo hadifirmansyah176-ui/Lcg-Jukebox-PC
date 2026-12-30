@@ -1031,6 +1031,42 @@ def cari_art_online(judul, artis, nama_file):
     return None
 
 
+def cari_daftar_art(query):
+    """Daftar gambar sampul dari iTunes dan Deezer untuk pencarian manual."""
+    hasil, galat, dilihat = [], 0, set()
+    try:
+        data = http_json("https://itunes.apple.com/search?" + urllib.parse.urlencode(
+            {"term": query, "entity": "song", "limit": 25}))
+        for r in data.get("results", []):
+            u = r.get("artworkUrl100")
+            if u:
+                besar = u.replace("100x100bb", "600x600bb")
+                if besar not in dilihat:
+                    dilihat.add(besar)
+                    hasil.append({"label": "%s - %s  [%s]" % (
+                        r.get("artistName", ""), r.get("trackName", ""),
+                        r.get("collectionName", "")), "kecil": u, "besar": besar})
+    except Exception:
+        galat += 1
+    try:
+        data = http_json("https://api.deezer.com/search?" + urllib.parse.urlencode(
+            {"q": query, "limit": 25}))
+        for r in data.get("data", []):
+            alb = r.get("album") or {}
+            besar = alb.get("cover_big") or alb.get("cover_medium")
+            if besar and besar not in dilihat:
+                dilihat.add(besar)
+                hasil.append({"label": "%s - %s  [%s]" % (
+                    (r.get("artist") or {}).get("name", ""), r.get("title", ""),
+                    alb.get("title", "")), "kecil": alb.get("cover_medium") or besar,
+                    "besar": alb.get("cover_xl") or besar})
+    except Exception:
+        galat += 1
+    if galat == 2 and not hasil:
+        raise OSError("tidak ada koneksi")
+    return hasil
+
+
 def cari_lirik_online(judul, artis, nama_file, dur):
     """Cari lirik otomatis di lrclib.net. Hanya hasil yang namanya cukup cocok yang dipakai.
     Urutan judul/artis dicoba dua arah (Artis - Judul maupun Judul - Artis)."""
@@ -2711,6 +2747,9 @@ class App:
         if key is None:
             messagebox.showinfo("Album Art", "Putar atau pilih lagu dulu.")
             return
+        if self.art_pil is not None:  # sudah ada gambar: langsung ke pencarian manual untuk menggantinya
+            self.dialog_cari_art()
+            return
         path = self.playlist[self.idx]
         self.art_token += 1
         self.art_status = "Mencari gambar sampul…"
@@ -2719,6 +2758,160 @@ class App:
         nama = os.path.splitext(os.path.basename(path))[0]
         threading.Thread(target=self._cari_art, args=(self.art_token, key, judul, artis, nama),
                          daemon=True).start()
+
+    def dialog_cari_art(self):
+        """Pencarian gambar sampul manual: ubah kata kunci, lihat pratinjau, pilih yang pas."""
+        if not (0 <= self.idx < len(self.playlist)):
+            messagebox.showinfo("Album Art", "Putar atau pilih lagu dulu.")
+            return
+        path = self.playlist[self.idx]
+        key = self.kunci_lagu(path)
+        nama = os.path.splitext(os.path.basename(path))[0]
+        hasil_list = []
+        cache_kecil = {}
+        qq = queue.Queue()
+        ref = []
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Cari gambar album")
+        dlg.configure(bg=BG)
+        dlg.transient(self.root)
+        dlg.geometry("%dx%d+%d+%d" % (max(self.root.winfo_width() - 10, 290), 470,
+                                      self.root.winfo_rootx() + 5, self.root.winfo_rooty() + 40))
+        tk.Label(dlg, text="Cari gambar album (artis dan judul):", bg=BG, fg=TEXT,
+                 font=F(9, "bold"), anchor="w").pack(fill="x", padx=8, pady=(8, 2))
+        baris = tk.Frame(dlg, bg=BG)
+        baris.pack(fill="x", padx=8)
+        var = tk.StringVar(value=bersihkan_judul(nama).replace(" - ", " "))
+        kolom = PanelBulat(baris, radius=8)
+        kolom.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        entry = tk.Entry(kolom.isi, textvariable=var, font=F(9), bd=0, relief="flat",
+                         bg=PANEL, fg=TEXT, insertbackground=TEXT, highlightthickness=0)
+        entry.pack(fill="x", padx=2)
+        status = tk.Label(dlg, text="", bg=BG, fg=TEXT, font=F(8), anchor="w")
+        status.pack(fill="x", padx=8, pady=2)
+        kotak = panel(dlg)
+        kotak.pack(fill="both", expand=True, padx=8)
+        lb = tk.Listbox(kotak.isi, bg=PANEL, fg=TEXT, font=F(8), selectbackground=SEL_BG,
+                        selectforeground=SEL_FG, activestyle="none", borderwidth=0,
+                        highlightthickness=0, height=6)
+        lb.pack(fill="both", expand=True)
+        pv = tk.Canvas(dlg, width=116, height=116, bg=BG, highlightthickness=0)
+        pv.pack(pady=4)
+
+        def gambar_pv(data):
+            pv.delete("all")
+            pv.create_polygon(kotak_bulat(1, 1, 114, 114, 10), smooth=True, fill=THUMB_BG,
+                              outline=BORDER, width=2)
+            if not data:
+                return
+            try:
+                im = Image.open(io.BytesIO(data)).convert("RGB")
+                im.thumbnail((104, 104), Image.LANCZOS)
+                foto = ImageTk.PhotoImage(im)
+                ref[:] = [foto]
+                pv.create_image(58, 58, image=foto)
+            except Exception:
+                pass
+
+        gambar_pv(None)
+
+        def kerja_cari(q):
+            try:
+                qq.put(("hasil", q, cari_daftar_art(q)))
+            except Exception:
+                qq.put(("galat", q, None))
+
+        def kerja_img(url, kunci):
+            try:
+                qq.put((kunci, url, http_bytes(url)))
+            except Exception:
+                qq.put((kunci, url, None))
+
+        def terpilih():
+            sel = lb.curselection()
+            return hasil_list[sel[0]] if sel and sel[0] < len(hasil_list) else None
+
+        def pilih_item(_e=None):
+            h = terpilih()
+            if h is None:
+                return
+            if h["kecil"] in cache_kecil:
+                gambar_pv(cache_kecil[h["kecil"]])
+            else:
+                gambar_pv(None)
+                threading.Thread(target=kerja_img, args=(h["kecil"], "kecil"), daemon=True).start()
+
+        def cek():
+            try:
+                if not dlg.winfo_exists():
+                    return
+                while True:
+                    try:
+                        jenis, a, b = qq.get_nowait()
+                    except queue.Empty:
+                        break
+                    if jenis == "galat":
+                        status.config(text="Tidak bisa terhubung ke internet.")
+                    elif jenis == "hasil":
+                        hasil_list[:] = b
+                        lb.delete(0, "end")
+                        for h in b:
+                            lb.insert("end", h["label"])
+                        if b:
+                            lb.selection_set(0)
+                            status.config(text="%d hasil. Pilih yang pas lalu klik Pakai." % len(b))
+                            pilih_item()
+                        else:
+                            status.config(text="Tidak ditemukan. Ubah kata kunci lalu klik Cari.")
+                    elif jenis == "kecil":
+                        if b:
+                            cache_kecil[a] = b
+                        h = terpilih()
+                        if h is not None and h["kecil"] == a and b:
+                            gambar_pv(b)
+                    elif jenis == "besar":
+                        if b and self.simpan_art_cache(key, b):
+                            dlg.destroy()
+                            self.art_status = ""
+                            self.segarkan_gambar()
+                            return
+                        status.config(text="Gagal mengunduh gambar. Coba pilihan lain.")
+                dlg.after(150, cek)
+            except tk.TclError:
+                return
+
+        def cari(_e=None):
+            q = var.get().strip()
+            if not q:
+                return
+            status.config(text="Mencari…")
+            lb.delete(0, "end")
+            hasil_list.clear()
+            gambar_pv(None)
+            threading.Thread(target=kerja_cari, args=(q,), daemon=True).start()
+
+        def pakai(_e=None):
+            h = terpilih()
+            if h is None:
+                return
+            status.config(text="Mengunduh gambar…")
+            threading.Thread(target=kerja_img, args=(h["besar"], "besar"), daemon=True).start()
+
+        TombolBulat(baris, "Cari", cari, VOLBTN, kontras(VOLBTN), F(8, "bold"),
+                    tinggi=26, lebar=54).pack(side="left")
+        tombol = tk.Frame(dlg, bg=BG)
+        tombol.pack(fill="x", padx=8, pady=8)
+        TombolBulat(tombol, "Pakai", pakai, BTN, BTN_FG, F(9, "bold"),
+                    tinggi=26, lebar=80).pack(side="right", padx=(4, 0))
+        TombolBulat(tombol, "Tutup", dlg.destroy, VOLBTN, kontras(VOLBTN), F(9),
+                    tinggi=26, lebar=70).pack(side="right")
+        entry.bind("<Return>", cari)
+        lb.bind("<<ListboxSelect>>", pilih_item)
+        lb.bind("<Double-Button-1>", pakai)
+        entry.focus_set()
+        cek()
+        cari()
 
     def _cari_art(self, token, key, judul, artis, nama):
         try:
@@ -2737,11 +2930,14 @@ class App:
                 self.art_status = ""
                 self.segarkan_gambar()
             elif key == self.kunci_art() and token == self.art_token:
-                self.art_status = ("Tidak bisa terhubung ke internet.\n\n"
-                                   "Klik Download untuk mencari lirik yang pas." if gagal else
-                                   "Gambar sampul tidak ditemukan.\n\n"
-                                   "Coba Insert untuk memilih gambar sendiri.")
-                self.gambar_art()
+                if gagal:
+                    self.art_status = ("Tidak bisa terhubung ke internet.\n\n"
+                                       "Klik Download untuk mencoba lagi.")
+                    self.gambar_art()
+                else:
+                    self.art_status = "Tidak ditemukan otomatis.\n\nMembuka pencarian manual…"
+                    self.gambar_art()
+                    self.root.after(250, self.dialog_cari_art)
 
     def sisip_art(self):
         key = self.kunci_art()
@@ -2842,8 +3038,11 @@ class App:
                                   fill=SEL_BG, outline=SEL_FG, width=1)
         self.notif.create_text(w / 2, 14, text=teks, fill=SEL_FG, font=fnt)
         self.notif.place(relx=0.5, y=3, anchor="n")
-        self.notif.lift()
-        self.notif_after = self.root.after(2500, self.hapus_notif)
+        self.notif_after = self.root.after(2500, self.hapus_notif)  # hilang setelah 2,5 detik
+        try:
+            tk.Misc.lift(self.notif)  # (Canvas.lift() biasa berarti hal lain, jadi dipanggil lewat Misc)
+        except tk.TclError:
+            pass
 
     def hapus_notif(self):
         if self.notif_after is not None:
