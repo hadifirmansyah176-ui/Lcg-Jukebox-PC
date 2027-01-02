@@ -1768,6 +1768,7 @@ class App:
         self.tampil_info()
         if 0 <= self.idx < len(self.playlist):
             self.listbox.selection_set(self.idx)
+        self.root.after(30, self.gulir_ke_lagu)
 
     def buat_urutan(self):
         n = len(self.playlist)
@@ -1795,6 +1796,16 @@ class App:
                  ("Cari lokasi lagu", self.cari_lokasi)]
         self.popup = PopMenu(self, items, e.x_root, e.y_root, bawah=False,
                              saat_tutup=self.pulihkan_pilihan)
+
+    def gulir_ke_lagu(self):
+        """Pastikan lagu yang sedang diputar (dan lagu sesudahnya) selalu terlihat di daftar."""
+        n = len(self.playlist)
+        if 0 <= self.idx < n:
+            try:
+                self.listbox.see(min(self.idx + 1, n - 1))
+                self.listbox.see(self.idx)
+            except tk.TclError:
+                pass
 
     def pulihkan_pilihan(self):
         self.listbox.selection_clear(0, "end")
@@ -1914,7 +1925,7 @@ class App:
         self.update_gain()
         self.listbox.selection_clear(0, "end")
         self.listbox.selection_set(i)
-        self.listbox.see(i)
+        self.gulir_ke_lagu()
         self.tampil_info()
         self.btn_play.config(text="▶" if mulai_jeda else "▮▮")
         if self.skin_random and i != lama:
@@ -2253,6 +2264,7 @@ class App:
         self.isi_list()
         self.tampil_info()
         self.pulihkan_pilihan()
+        self.root.after(30, self.gulir_ke_lagu)
         self.update_volume()
         self.warna_dot()
         jeda = self.eng.file is None or self.eng.paused
@@ -2376,6 +2388,7 @@ class App:
             self.tampil_art()
         else:
             self.frame_daftar.pack(fill="both", expand=True)
+            self.root.after(30, self.gulir_ke_lagu)
         self.warna_ikon_lirik()
         self.warna_ikon_art()
 
